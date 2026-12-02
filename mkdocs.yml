@@ -165,6 +165,8 @@ nav:
         - Stem: plotlib/plotter/stem.md
         - LinearRegressionLine: plotlib/plotter/linear-regression-line.md
         - LoessLine: plotlib/plotter/loess-line.md
+        - MovingAverageLine: plotlib/plotter/moving-average-line.md
+        - ExponentialSmoothingLine: plotlib/plotter/exponential-smoothing-line.md
         - Probability: plotlib/plotter/probability.md
         - ParallelCoordinate: plotlib/plotter/parallel-coordinate.md
         - TransformPlotter: plotlib/plotter/transform-plotter.md
@@ -175,6 +177,7 @@ nav:
         - Jitter: plotlib/plotter/jitter.md
         - Beeswarm: plotlib/plotter/beeswarm.md
         - CategoricalObservation: plotlib/plotter/categorical-observation.md
+        - Hist: plotlib/plotter/hist.md
         - QuantileBoxes: plotlib/plotter/quantile-boxes.md
         - DensityCurve: plotlib/plotter/density-curve.md
         - GaussianKDE: plotlib/plotter/gaussian-kde.md

@@ -16,6 +16,17 @@ __Types of changes__:
 
 ## [Unreleased]
 
+### Added
+
+- **Plotlib**: New `Hist` plotter wraps Matplotlib's `Axes.hist` for histograms, with full support for `bins`, `range` (as `bin_range`), `density`, `weights`, `cumulative`, `histtype`, `align`, `rwidth`, `log` and `stacked`. Set `ignore_feature=False` to instead draw one histogram per feature group as filled steps spreading from that group's position on the feature axis (scaled to a `height` defaulting to `CATEGORY.FEATURE_SPACE`), mirroring the `ignore_feature`/`height` convention of `GaussianKDE`/`DensityCurve`, for use alongside `Violin`, `Box`, `GaussianKDE`, etc. in per-category comparison charts.
+- **Plotlib**: `Chart.label()` (on `SingleChart`, `JointChart` and `MultivariateChart`) gained a `legend_data` argument to control the legend(s) drawn in addition to the automatically computed ones (hue/shape/size/stripes/smoothing): `None` (default) keeps the automatic behavior, `False` suppresses the legend entirely, a `dict` fully replaces the automatic legend data, and a `Callable` receives the automatic legend data and returns the dict to actually use — the easiest way to modify or append to it without reconstructing it from scratch.
+- **Constants**: Added `PLOTTER.RAW_TARGET`/`PLOTTER.RAW_FEATURE` column names, used internally by `MovingAverageLine`, `ExponentialSmoothingLine` and `LoessLine` to keep the original observations available for `show_scatter`.
+- **Typing**: Added `LegendDataArg` type alias for the `legend_data` argument of `Chart.label()`.
+
+### Fixed
+
+- **Plotlib**: `MovingAverageLine`, `ExponentialSmoothingLine` and `LoessLine`'s `show_scatter` now correctly draws the original, pre-smoothing/pre-fitting observations as a scatter. Previously it placed markers on the smoothed/fitted curve's own points instead (which, for `LoessLine`, don't even share the same count as the raw data since the fitted curve is evaluated at `n_points` regularly spaced positions).
+
 ## [2.9.0] - 2026-12-02
 
 ### Added

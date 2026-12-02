@@ -312,3 +312,25 @@ chart = dsp.SingleChart(
 ![XY Plot](../img/plotters_single-chart_example.png)
 
 The result? A professional-looking plot that would make any data scientist proud! 📊
+
+### Customizing the Legend
+
+By default, `label()` automatically builds a legend from whatever hue, shape, size, stripes or smoothing-line groups are present in the chart (the same `legend_data` dict shown earlier for `LabelFacets`). Use the `legend_data` argument of `label()` to override that without touching `LabelFacets` directly:
+
+```python
+from matplotlib.lines import Line2D
+
+# Suppress the legend entirely
+chart.label(fig_title='...', legend_data=False)
+
+# Replace it completely with your own handles and labels
+chart.label(legend_data={'My group': ((handle1, handle2), ('a', 'b'))})
+
+# Modify or append to the automatically computed legend data
+chart.label(
+    legend_data=lambda data: {
+        **data,
+        'Note': ((Line2D([0], [0], color='red'),), ('threshold',))})
+```
+
+The callable form receives the chart's automatically computed legend data and must return the dict to actually use — the easiest way to tweak it (e.g. drop one of the automatic groups, rename a title, or add a custom handle) without reconstructing it from scratch.
