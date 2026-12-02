@@ -534,6 +534,15 @@ class _Plotter_:
     """Column name for the feature values matching the smoothed target
     values (moving average, exponential smoothing)."""
 
+    RAW_TARGET: Literal['_raw_target_'] = '_raw_target_'
+    """Column name for the original, pre-smoothing target values
+    (moving average, exponential smoothing)."""
+
+    RAW_FEATURE: Literal['_raw_feature_'] = '_raw_feature_'
+    """Column name for the feature values matching the original,
+    pre-smoothing target values (moving average, exponential
+    smoothing)."""
+
     @property
     def REGRESSION_CI_NAMES(self) -> tuple[str, str, str, str]:
         """Get names for regression confidences in order:

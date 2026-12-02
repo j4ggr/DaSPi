@@ -716,13 +716,36 @@ class TestMovingAverageLine:
         assert ax.lines[0].get_color() == 'red'
         assert ax.lines[0].get_marker() == ''
 
-    def test_show_scatter_sets_marker(
+    def test_show_scatter_draws_raw_observations(
             self, source: pd.DataFrame, ax: Axes) -> None:
         ma = MovingAverageLine(
             source=source, target='y', feature='x', window=3, marker='o',
             show_scatter=True, ax=ax)
         ma()
-        assert ax.lines[0].get_marker() == 'o'
+        assert ax.lines[0].get_marker() == ''
+        assert len(ax.collections) == 1
+        scatter = ax.collections[0]
+        offsets = scatter.get_offsets()
+        assert np.allclose(offsets[:, 0], source['x'])
+        assert np.allclose(offsets[:, 1], source['y'])
+        assert scatter.get_paths()[0] is not None
+
+    def test_show_scatter_respects_target_on_y_false(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        ma = MovingAverageLine(
+            source=source, target='y', feature='x', window=3,
+            show_scatter=True, target_on_y=False, ax=ax)
+        ma()
+        offsets = ax.collections[0].get_offsets()
+        assert np.allclose(offsets[:, 0], source['y'])
+        assert np.allclose(offsets[:, 1], source['x'])
+
+    def test_no_show_scatter_draws_no_collection(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        ma = MovingAverageLine(
+            source=source, target='y', feature='x', window=3, ax=ax)
+        ma()
+        assert len(ax.collections) == 0
 
     def test_call_color_override_syncs_legend_color(
             self, source: pd.DataFrame, ax: Axes) -> None:
@@ -774,13 +797,35 @@ class TestExponentialSmoothingLine:
         assert ax.lines[0].get_color() == 'navy'
         assert ax.lines[0].get_marker() == ''
 
-    def test_show_scatter_sets_marker(
+    def test_show_scatter_draws_raw_observations(
             self, source: pd.DataFrame, ax: Axes) -> None:
         ema = ExponentialSmoothingLine(
             source=source, target='y', feature='x', alpha=0.3, marker='o',
             show_scatter=True, ax=ax)
         ema()
-        assert ax.lines[0].get_marker() == 'o'
+        assert ax.lines[0].get_marker() == ''
+        assert len(ax.collections) == 1
+        scatter = ax.collections[0]
+        offsets = scatter.get_offsets()
+        assert np.allclose(offsets[:, 0], source['x'])
+        assert np.allclose(offsets[:, 1], source['y'])
+
+    def test_show_scatter_respects_target_on_y_false(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        ema = ExponentialSmoothingLine(
+            source=source, target='y', feature='x', alpha=0.3,
+            show_scatter=True, target_on_y=False, ax=ax)
+        ema()
+        offsets = ax.collections[0].get_offsets()
+        assert np.allclose(offsets[:, 0], source['y'])
+        assert np.allclose(offsets[:, 1], source['x'])
+
+    def test_no_show_scatter_draws_no_collection(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        ema = ExponentialSmoothingLine(
+            source=source, target='y', feature='x', alpha=0.3, ax=ax)
+        ema()
+        assert len(ax.collections) == 0
 
     def test_call_color_override_syncs_legend_color(
             self, source: pd.DataFrame, ax: Axes) -> None:

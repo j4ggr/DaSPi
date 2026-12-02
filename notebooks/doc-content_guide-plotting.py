@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.23.14"
+__generated_with = "0.25.2"
 app = marimo.App()
 
 
@@ -42,6 +42,7 @@ def _():
         dsp,
         img_dir,
         mo,
+        np,
         pd,
         plt,
     )
@@ -264,13 +265,13 @@ def _(
 
     _plots = (
         'Line', 'Scatter', 'Stem', 'LinearRegressionLine + Scatter', 'LoessLine + Scatter', 
-        'GaussianKDEContour')
+        'GaussianKDEContour', 'MovingAverageLine', 'ExponentialSmoothingLine')
     _n_rows = ceil(len(_plots) / N_COLS)
 
     _chart = dsp.JointChart(
-            source=(_df_card,)*3 + (df_iris,)*3,
-            target=(_target_c,)*3 + (_target_i,)*3,
-            feature=(_feature_c,)*3 + (_feature_i,)*3,
+            source=(_df_card,)*3 + (df_iris,)*3 + (_df_card,)*3,
+            target=(_target_c,)*3 + (_target_i,)*3 + (_target_c, _target_c, ''),
+            feature=(_feature_c,)*3 + (_feature_i,)*3 + (_feature_c,)*3,
             nrows=_n_rows,
             ncols=N_COLS,
             sharex='row',
@@ -289,7 +290,7 @@ def _(
             dsp.LinearRegressionLine,
             show_fit_ci=True,
             show_scatter=True,
-            kw_call=dict(kw_scatter=dict(marker='x', alpha=0.2)),
+            kw_call={'kw_scatter': {'marker': 'x', 'alpha': 0.2}},
             **KW_PLOT
         ).plot(
             dsp.LoessLine,
@@ -299,15 +300,40 @@ def _(
             dsp.Scatter,
             marker='x',
             on_last_axes=True,
-            kw_call=dict(alpha=0.2)
+            kw_call={'alpha': 0.2}
         ).plot(
             dsp.GaussianKDEContour,
             **KW_PLOT
+        ).plot(
+            dsp.MovingAverageLine,
+            window=5,
+            show_scatter=True,
+            **KW_PLOT
+        ).plot(
+            dsp.ExponentialSmoothingLine,
+            alpha=0.3,
+            show_scatter=True,
+            **KW_PLOT
+        ).plot(
+            dsp.HideSubplot
+        ).set(
+            ax=0,
+            xlim=(-1, 42),
+            ylim=(-5, 100)
+        ).set(
+            ax=3,
+            xlim=(0.5, 8.5),
+            ylim=(-0.5, 5)
+        ).set(
+            ax=6,
+            xlim=(-1, 42),
+            ylim=(-5, 100)
         ).label(
             axes_titles=_plots,
         )
-    _chart.axes[0, 0].set(xlim=(-1, 42), ylim=(-5, 100))
-    _chart.axes[1, 0].set(xlim=(0.5, 8.5), ylim=(-0.5, 5))
+    # _chart.axes[0, 0].set(xlim=(-1, 42), ylim=(-5, 100))
+    # _chart.axes[1, 0].set(xlim=, ylim=(-0.5, 5))
+    # _chart.axes[2, 0].set(xlim=(-1, 42), ylim=(-5, 100))
     _chart.save(img_dir+'plotters_xy.png', dpi=DPI)
     return
 
@@ -462,10 +488,10 @@ def _(BASE_FIGSIZE, DPI, KW_PLOT, N_COLS, ceil, df_card, dsp, img_dir):
 
 
 @app.cell
-def _(BASE_FIGSIZE, DPI, df_card, df_pk, dsp, img_dir, pd):
+def _(BASE_FIGSIZE, DPI, df_card, df_pk, dsp, img_dir, np, pd):
     dsp.style.use('daspi-dark')
     _plots = (
-        'Pareto', 'BlandAltman')
+        'Pareto', 'BlandAltman', 'Hist', 'Stairs', 'StripeArea')
     _n_plots = len(_plots)
 
     _axes = dsp.AxesFacets(
@@ -507,6 +533,48 @@ def _(BASE_FIGSIZE, DPI, df_card, df_pk, dsp, img_dir, pd):
         color=dsp.DEFAULT.PLOTTING_COLOR,
         ax=_axes[0, 1])
     _blantaltman()
+
+    _n_bins = 12
+    _counts, _edges = np.histogram(df_pk['dissolution'], bins=_n_bins)
+
+    _hist = dsp.Hist(
+        source=df_pk,
+        target='dissolution',
+        bins=_n_bins,
+        target_on_y=False,
+        visible_spines='none',
+        hide_axis='both',
+        color=dsp.DEFAULT.PLOTTING_COLOR,
+        ax=_axes[0, 2])
+    _hist()
+
+    _stairs = dsp.Stairs(
+        source=pd.DataFrame({'count': _counts}),
+        target='count',
+        edges=_edges,
+        fill=True,
+        target_on_y=True,
+        visible_spines='none',
+        hide_axis='both',
+        color=dsp.DEFAULT.PLOTTING_COLOR,
+        ax=_axes[0, 3])
+    _stairs(alpha=dsp.COLOR.FILL_ALPHA)
+
+    _band_x = np.linspace(0, 10, 100)
+    _band_width = 0.2 + 0.15 * np.abs(_band_x - 5)
+    _band_center = np.sin(_band_x)
+    _stripe_area = dsp.StripeArea(
+        label='band',
+        base=_band_x,
+        lower_values=_band_center - _band_width,
+        upper_values=_band_center + _band_width,
+        color=dsp.DEFAULT.PLOTTING_COLOR)
+    _axes[0, 4].plot(_band_x, _band_center, color=dsp.DEFAULT.PLOTTING_COLOR)
+    _stripe_area(ax=_axes[0, 4])
+    for _pos in ('top', 'bottom', 'left', 'right'):
+        _axes[0, 4].spines[_pos].set_visible(False)
+    _axes[0, 4].xaxis.set_visible(False)
+    _axes[0, 4].yaxis.set_visible(False)
 
     _labels = dsp.LabelFacets(
         _axes,

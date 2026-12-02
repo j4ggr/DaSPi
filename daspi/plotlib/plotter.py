@@ -1880,11 +1880,13 @@ class MovingAverageLine(Plotter):
         Color to be used to draw the artists. If None, the first 
         color is taken from the color cycle, by default None.
     marker : str | None, optional
-        The marker style for the individuals. Available markers see:
+        The marker style for the original observations shown when
+        `show_scatter` is True. Available markers see:
         https://matplotlib.org/stable/api/markers_api.html, 
         by default None
     show_scatter : bool, optional
-        Flag indicating whether to show markers on the smoothed line,
+        Flag indicating whether to show the original, pre-smoothing
+        observations as a scatter alongside the moving average line,
         by default False.
     ax : matplotlib.axes.Axes | None, optional
         The axes object for the plot. If None, the current axes is 
@@ -1915,8 +1917,9 @@ class MovingAverageLine(Plotter):
     fig, ax = plt.subplots()
     x = np.arange(100)
     df = pd.DataFrame(dict(x=x, y=np.sin(x / 5) + np.random.normal(0, 0.3, 100)))
-    ma_line = MovingAverageLine(source=df, target='y', feature='x', window=7, ax=ax)
-    ma_line(color='firebrick')
+    ma_line = MovingAverageLine(
+        source=df, target='y', feature='x', window=7, show_scatter=True, ax=ax)
+    ma_line(color='firebrick', kw_scatter=dict(alpha=0.5))
     ```
 
     Apply using the plot method of a DaSPi Chart object:
@@ -1951,7 +1954,8 @@ class MovingAverageLine(Plotter):
     """Minimum number of observations required within the window to
     produce a value."""
     show_scatter: bool
-    """Whether to show markers on the smoothed line."""
+    """Whether to show the original, pre-smoothing observations as a
+    scatter alongside the moving average line."""
     legend_label: str
     """Legend hint stating the moving average window size, e.g.
     'MA (n=7)'. Used by `Chart` to build a legend entry for this
@@ -1988,6 +1992,8 @@ class MovingAverageLine(Plotter):
         smoothed = raw[target].rolling(
             window=window, center=center, min_periods=min_periods).mean()
         df = pd.DataFrame({
+            PLOTTER.RAW_TARGET: raw[target].to_numpy(),
+            PLOTTER.RAW_FEATURE: raw[feature].to_numpy(),
             PLOTTER.SMOOTHED_TARGET: smoothed.to_numpy(),
             PLOTTER.SMOOTHED_FEATURE: raw[feature].to_numpy()})
         super().__init__(
@@ -2007,18 +2013,43 @@ class MovingAverageLine(Plotter):
         kwds = KW.FIT_LINE | {'color': self.color}
         return kwds
 
-    def __call__(self, **kwds) -> None:
+    @property
+    def raw_x(self) -> ArrayLike:
+        """Get values used for x-axis for the original, pre-smoothing
+        observations (read-only)."""
+        name = PLOTTER.RAW_FEATURE if self.target_on_y else PLOTTER.RAW_TARGET
+        return self.source[name]
+
+    @property
+    def raw_y(self) -> ArrayLike:
+        """Get values used for y-axis for the original, pre-smoothing
+        observations (read-only)."""
+        name = PLOTTER.RAW_TARGET if self.target_on_y else PLOTTER.RAW_FEATURE
+        return self.source[name]
+
+    def __call__(
+            self,
+            kw_scatter: dict[str, Any] | None = None,
+            **kwds) -> None:
         """Perform the moving average line plot operation.
 
         Parameters
         ----------
+        kw_scatter : dict, optional
+            Additional keyword arguments for the Axes `scatter` method
+            used to draw the original observations, only used if
+            `show_scatter` is True, by default None.
         **kwds : 
             Additional keyword arguments to be passed to the Axes `plot`
             method.
         """
-        marker = self.marker if self.show_scatter else ''
-        _kwds: dict[str, Any] = self.kw_default | {'marker': marker} | kwds
+        _kwds: dict[str, Any] = self.kw_default | kwds
         self.ax.plot(self.x, self.y, **_kwds)
+        if self.show_scatter:
+            kw_scatter = (
+                {'color': self.color, 'marker': self.marker}
+                | (kw_scatter or {}))
+            self.ax.scatter(self.raw_x, self.raw_y, **kw_scatter)
 
 
 class ExponentialSmoothingLine(Plotter):
@@ -2057,12 +2088,14 @@ class ExponentialSmoothingLine(Plotter):
         Color to be used to draw the artists. If None, the first 
         color is taken from the color cycle, by default None.
     marker : str | None, optional
-        The marker style for the individuals. Available markers see:
+        The marker style for the original observations shown when
+        `show_scatter` is True. Available markers see:
         https://matplotlib.org/stable/api/markers_api.html, 
         by default None
     show_scatter : bool, optional
-        Flag indicating whether to show markers on the smoothed line,
-        by default False.
+        Flag indicating whether to show the original, pre-smoothing
+        observations as a scatter alongside the exponentially smoothed
+        line, by default False.
     ax : matplotlib.axes.Axes | None, optional
         The axes object for the plot. If None, the current axes is 
         fetched using `plt.gca()`. If no axes are available, a new one 
@@ -2093,8 +2126,8 @@ class ExponentialSmoothingLine(Plotter):
     x = np.arange(100)
     df = pd.DataFrame(dict(x=x, y=np.sin(x / 5) + np.random.normal(0, 0.3, 100)))
     ema_line = ExponentialSmoothingLine(
-        source=df, target='y', feature='x', alpha=0.2, ax=ax)
-    ema_line(color='firebrick')
+        source=df, target='y', feature='x', alpha=0.2, show_scatter=True, ax=ax)
+    ema_line(color='firebrick', kw_scatter=dict(alpha=0.5))
     ```
 
     Apply using the plot method of a DaSPi Chart object:
@@ -2127,7 +2160,8 @@ class ExponentialSmoothingLine(Plotter):
     """Whether to use the adjusted or recursive exponentially weighted 
     mean formula."""
     show_scatter: bool
-    """Whether to show markers on the smoothed line."""
+    """Whether to show the original, pre-smoothing observations as a
+    scatter alongside the exponentially smoothed line."""
     legend_label: str
     """Legend hint stating the smoothing factor, e.g. 'EMA (α=0.2)'.
     Used by `Chart` to build a legend entry for this plotter."""
@@ -2161,6 +2195,8 @@ class ExponentialSmoothingLine(Plotter):
             feature = PLOTTER.SMOOTHED_FEATURE
         smoothed = raw[target].ewm(alpha=alpha, adjust=adjust).mean()
         df = pd.DataFrame({
+            PLOTTER.RAW_TARGET: raw[target].to_numpy(),
+            PLOTTER.RAW_FEATURE: raw[feature].to_numpy(),
             PLOTTER.SMOOTHED_TARGET: smoothed.to_numpy(),
             PLOTTER.SMOOTHED_FEATURE: raw[feature].to_numpy()})
         super().__init__(
@@ -2180,18 +2216,43 @@ class ExponentialSmoothingLine(Plotter):
         kwds = KW.FIT_LINE | {'color': self.color}
         return kwds
 
-    def __call__(self, **kwds) -> None:
+    @property
+    def raw_x(self) -> ArrayLike:
+        """Get values used for x-axis for the original, pre-smoothing
+        observations (read-only)."""
+        name = PLOTTER.RAW_FEATURE if self.target_on_y else PLOTTER.RAW_TARGET
+        return self.source[name]
+
+    @property
+    def raw_y(self) -> ArrayLike:
+        """Get values used for y-axis for the original, pre-smoothing
+        observations (read-only)."""
+        name = PLOTTER.RAW_TARGET if self.target_on_y else PLOTTER.RAW_FEATURE
+        return self.source[name]
+
+    def __call__(
+            self,
+            kw_scatter: dict[str, Any] | None = None,
+            **kwds) -> None:
         """Perform the exponential smoothing line plot operation.
 
         Parameters
         ----------
+        kw_scatter : dict, optional
+            Additional keyword arguments for the Axes `scatter` method
+            used to draw the original observations, only used if
+            `show_scatter` is True, by default None.
         **kwds : 
             Additional keyword arguments to be passed to the Axes `plot`
             method.
         """
-        marker = self.marker if self.show_scatter else ''
-        _kwds: dict[str, Any] = self.kw_default | {'marker': marker} | kwds
+        _kwds: dict[str, Any] = self.kw_default | kwds
         self.ax.plot(self.x, self.y, **_kwds)
+        if self.show_scatter:
+            kw_scatter = (
+                {'color': self.color, 'marker': self.marker}
+                | (kw_scatter or {}))
+            self.ax.scatter(self.raw_x, self.raw_y, **kw_scatter)
 
 
 class Probability(LinearRegressionLine):
