@@ -16,6 +16,8 @@ __Types of changes__:
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-02
+
 ### Added
 
 - **Plotlib**: New `Hist` plotter wraps Matplotlib's `Axes.hist` for histograms, with full support for `bins`, `range` (as `bin_range`), `density`, `weights`, `cumulative`, `histtype`, `align`, `rwidth`, `log` and `stacked`. Set `ignore_feature=False` to instead draw one histogram per feature group as filled steps spreading from that group's position on the feature axis (scaled to a `height` defaulting to `CATEGORY.FEATURE_SPACE`), mirroring the `ignore_feature`/`height` convention of `GaussianKDE`/`DensityCurve`, for use alongside `Violin`, `Box`, `GaussianKDE`, etc. in per-category comparison charts.
