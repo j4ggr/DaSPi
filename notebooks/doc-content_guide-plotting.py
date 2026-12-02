@@ -24,12 +24,12 @@ def _():
     from matplotlib.patches import Patch
 
     DPI = 120
-    KW_PLOT = dict(visible_spines='none', hide_axis='both')
+    KW_PLOT = {'visible_spines': 'none', 'hide_axis': 'both'}
     BASE_FIGSIZE = 2
     N_COLS = 3
     INFO = f'DaSPi v{dsp.__version__}'
     img_dir = './docs/img/'
-    dsp.CONFIG.username = 'j4ggr'
+    dsp.CONFIG.configure(username='j4ggr', style='daspi')
     INFO
     return (
         BASE_FIGSIZE,
@@ -225,12 +225,12 @@ def _(DPI, df_iris, dsp, img_dir):
     dsp.style.use('daspi')
 
     _axes = dsp.AxesFacets(nrows=1, ncols=1)
-    _kwds = dict(
-        source=df_iris,
-        target='length',
-        feature='width',
-        color=dsp.DEFAULT.PLOTTING_COLOR,
-        ax=_axes[0])
+    _kwds = {
+        'source': df_iris,
+        'target': 'length',
+        'feature': 'width',
+        'color': dsp.DEFAULT.PLOTTING_COLOR,
+        'ax': _axes[0]}
 
     _loess_plot = dsp.LoessLine(show_ci=True, **_kwds)
     _loess_plot()
@@ -268,6 +268,8 @@ def _(
         'GaussianKDEContour', 'MovingAverageLine', 'ExponentialSmoothingLine')
     _n_rows = ceil(len(_plots) / N_COLS)
 
+    kw_call_smooth={'kw_scatter': {'alpha': 0.2}}
+
     _chart = dsp.JointChart(
             source=(_df_card,)*3 + (df_iris,)*3 + (_df_card,)*3,
             target=(_target_c,)*3 + (_target_i,)*3 + (_target_c, _target_c, ''),
@@ -290,17 +292,14 @@ def _(
             dsp.LinearRegressionLine,
             show_fit_ci=True,
             show_scatter=True,
-            kw_call={'kw_scatter': {'marker': 'x', 'alpha': 0.2}},
+            kw_call=kw_call_smooth,
             **KW_PLOT
         ).plot(
             dsp.LoessLine,
+            show_scatter=True,
             show_fit_ci=True,
+            kw_call=kw_call_smooth,
             **KW_PLOT
-        ).plot(
-            dsp.Scatter,
-            marker='x',
-            on_last_axes=True,
-            kw_call={'alpha': 0.2}
         ).plot(
             dsp.GaussianKDEContour,
             **KW_PLOT
@@ -308,11 +307,13 @@ def _(
             dsp.MovingAverageLine,
             window=5,
             show_scatter=True,
+            kw_call=kw_call_smooth,
             **KW_PLOT
         ).plot(
             dsp.ExponentialSmoothingLine,
             alpha=0.3,
             show_scatter=True,
+            kw_call=kw_call_smooth,
             **KW_PLOT
         ).plot(
             dsp.HideSubplot
@@ -330,10 +331,9 @@ def _(
             ylim=(-5, 100)
         ).label(
             axes_titles=_plots,
+            legend_data=False,
         )
-    # _chart.axes[0, 0].set(xlim=(-1, 42), ylim=(-5, 100))
-    # _chart.axes[1, 0].set(xlim=, ylim=(-0.5, 5))
-    # _chart.axes[2, 0].set(xlim=(-1, 42), ylim=(-5, 100))
+
     _chart.save(img_dir+'plotters_xy.png', dpi=DPI)
     return
 
@@ -346,7 +346,7 @@ def _(BASE_FIGSIZE, DPI, KW_PLOT, N_COLS, ceil, df_iris, dsp, img_dir):
 
     _plots = (
         'Jitter', 'Beeswarm', 'GaussianKDEContourUnivariate', 'Violin', 'Box', 
-        'QuantileBoxes', 'GaussianKDE', 'SpreadWidth', 'Probability (Q-Q)')
+        'QuantileBoxes', 'GaussianKDE', 'SpreadWidth', 'Hist')
     _n_rows = ceil(len(_plots) / N_COLS)
 
     _chart = dsp.JointChart(
@@ -390,15 +390,18 @@ def _(BASE_FIGSIZE, DPI, KW_PLOT, N_COLS, ceil, df_iris, dsp, img_dir):
             strategy='data',
             **KW_PLOT
         ).plot(
-            dsp.Probability,
-            kind='sq',
+            dsp.Hist,
+            density=True,
+            ignore_feature=False,
             **KW_PLOT
         ).label(
             axes_titles=_plots,
         )
-    _chart.axes[6].set(xlim=(-0.1, 2.9))
     _chart.axes[0].set(ylim=(-0.5, 5.5))
+    _chart.axes[6].set(xlim=(-0.1, 2.9))
+    _chart.axes[8].set(xlim=(-0.1, 2.9))
     _chart.save(img_dir+'plotters_univariate.png', dpi=DPI)
+    _chart
     return
 
 
@@ -491,13 +494,13 @@ def _(BASE_FIGSIZE, DPI, KW_PLOT, N_COLS, ceil, df_card, dsp, img_dir):
 def _(BASE_FIGSIZE, DPI, df_card, df_pk, dsp, img_dir, np, pd):
     dsp.style.use('daspi-dark')
     _plots = (
-        'Pareto', 'BlandAltman', 'Hist', 'Stairs', 'StripeArea')
+        'Pareto', 'BlandAltman', 'Probability', 'Stairs', 'StripeArea')
     _n_plots = len(_plots)
 
     _axes = dsp.AxesFacets(
-        nrows=1,
-        ncols=_n_plots,
-        figsize=(BASE_FIGSIZE*_n_plots, BASE_FIGSIZE)
+        nrows=2,
+        ncols=3,
+        figsize=(BASE_FIGSIZE*3, BASE_FIGSIZE*2)
     )
 
     _model = dsp.LinearModel(
@@ -531,22 +534,21 @@ def _(BASE_FIGSIZE, DPI, df_card, df_pk, dsp, img_dir, np, pd):
         visible_spines ='none',
         hide_axis= 'both',
         color=dsp.DEFAULT.PLOTTING_COLOR,
-        ax=_axes[0, 1])
+        ax=_axes[1])
     _blantaltman()
 
-    _n_bins = 12
-    _counts, _edges = np.histogram(df_pk['dissolution'], bins=_n_bins)
-
-    _hist = dsp.Hist(
+    _probability = dsp.Probability(
         source=df_pk,
         target='dissolution',
-        bins=_n_bins,
-        target_on_y=False,
+        kind='sq',
         visible_spines='none',
         hide_axis='both',
         color=dsp.DEFAULT.PLOTTING_COLOR,
-        ax=_axes[0, 2])
-    _hist()
+        ax=_axes[2])
+    _probability(kw_scatter=dict(alpha=0.5))
+
+    _n_bins = 12
+    _counts, _edges = np.histogram(df_pk['dissolution'], bins=_n_bins)
 
     _stairs = dsp.Stairs(
         source=pd.DataFrame({'count': _counts}),
@@ -557,7 +559,7 @@ def _(BASE_FIGSIZE, DPI, df_card, df_pk, dsp, img_dir, np, pd):
         visible_spines='none',
         hide_axis='both',
         color=dsp.DEFAULT.PLOTTING_COLOR,
-        ax=_axes[0, 3])
+        ax=_axes[3])
     _stairs(alpha=dsp.COLOR.FILL_ALPHA)
 
     _band_x = np.linspace(0, 10, 100)
@@ -569,12 +571,14 @@ def _(BASE_FIGSIZE, DPI, df_card, df_pk, dsp, img_dir, np, pd):
         lower_values=_band_center - _band_width,
         upper_values=_band_center + _band_width,
         color=dsp.DEFAULT.PLOTTING_COLOR)
-    _axes[0, 4].plot(_band_x, _band_center, color=dsp.DEFAULT.PLOTTING_COLOR)
-    _stripe_area(ax=_axes[0, 4])
+    _axes[4].plot(_band_x, _band_center, color=dsp.DEFAULT.PLOTTING_COLOR)
+    _stripe_area(ax=_axes[4])
     for _pos in ('top', 'bottom', 'left', 'right'):
-        _axes[0, 4].spines[_pos].set_visible(False)
-    _axes[0, 4].xaxis.set_visible(False)
-    _axes[0, 4].yaxis.set_visible(False)
+        _axes[4].spines[_pos].set_visible(False)
+    _axes[4].xaxis.set_visible(False)
+    _axes[4].yaxis.set_visible(False)
+
+    dsp.HideSubplot(ax=_axes[5])()
 
     _labels = dsp.LabelFacets(
         _axes,

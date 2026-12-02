@@ -836,6 +836,65 @@ class TestExponentialSmoothingLine:
         assert ema.color == 'navy'
 
 
+class TestLoessLine:
+
+    @pytest.fixture
+    def ax(self) -> Axes:
+        return plt.subplots(1, 1)[1]
+
+    @pytest.fixture
+    def source(self) -> pd.DataFrame:
+        np.random.seed(0)
+        x = 5 * np.random.random(30)
+        return pd.DataFrame(dict(
+            x=x,
+            y=np.sin(x) * 3 * np.exp(-x) + np.random.normal(0, 0.2, 30)))
+
+    def test_call_draws_line_with_n_points(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        loess = LoessLine(
+            source=source, target='y', feature='x', n_points=20, color='red',
+            ax=ax)
+        loess()
+        assert len(ax.lines) == 1
+        assert ax.lines[0].get_color() == 'red'
+        assert ax.lines[0].get_marker() == ''
+        assert len(ax.lines[0].get_xdata()) == 20
+
+    def test_show_scatter_draws_raw_observations_not_fitted_sequence(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        """Regression test: `show_scatter` must draw the original,
+        pre-fitting observations, not points on the fitted lowess
+        curve (which has its own, generally different, `n_points`
+        length)."""
+        loess = LoessLine(
+            source=source, target='y', feature='x', n_points=20,
+            show_scatter=True, ax=ax)
+        loess()
+        assert len(ax.collections) == 1
+        offsets = loess.ax.collections[0].get_offsets()
+        assert len(offsets) == len(source)
+        assert len(offsets) != len(ax.lines[0].get_xdata())
+        assert np.allclose(np.sort(offsets[:, 0]), np.sort(source['x']))
+        assert np.allclose(np.sort(offsets[:, 1]), np.sort(source['y']))
+
+    def test_show_scatter_respects_target_on_y_false(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        loess = LoessLine(
+            source=source, target='y', feature='x', show_scatter=True,
+            target_on_y=False, ax=ax)
+        loess()
+        offsets = ax.collections[0].get_offsets()
+        assert np.allclose(np.sort(offsets[:, 0]), np.sort(source['y']))
+        assert np.allclose(np.sort(offsets[:, 1]), np.sort(source['x']))
+
+    def test_no_show_scatter_draws_no_collection(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        loess = LoessLine(source=source, target='y', feature='x', ax=ax)
+        loess()
+        assert len(ax.collections) == 0
+
+
 class TestPareto:
 
     @pytest.fixture
@@ -1482,3 +1541,124 @@ class TestHist:
 
         counts = sum(p.get_width() for p in ax.patches) # type: ignore[attr-defined]
         assert counts == approx(len(source))
+
+
+class TestHistGrouped:
+    """Covers `ignore_feature=False`: one histogram per feature group,
+    drawn as filled steps spreading from that group's position on the
+    feature axis, mirroring `GaussianKDE`."""
+
+    @pytest.fixture
+    def source(self) -> pd.DataFrame:
+        np.random.seed(0)
+        return pd.DataFrame(dict(
+            x=['first'] * 50 + ['second'] * 50 + ['third'] * 50,
+            y=(
+                list(np.random.normal(3, 1, 50))
+                + list(np.random.normal(4, 1, 50))
+                + list(np.random.normal(2, 1, 50)))))
+
+    @pytest.fixture
+    def ax(self) -> Axes:
+        return plt.subplots(1, 1)[1]
+
+    def test_ignore_feature_true_keeps_single_pooled_histogram(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        """Default behavior (`ignore_feature=True`) is unaffected by a
+        real feature column: still one pooled `Axes.hist` call."""
+        hist = Hist(
+            source=source, target='y', feature='x', target_on_y=False,
+            ax=ax)
+
+        hist()
+
+        assert len(ax.containers) == 1
+        counts = sum(p.get_height() for p in ax.patches) # type: ignore[attr-defined]
+        assert counts == approx(len(source))
+
+    def test_ignore_feature_false_draws_one_histogram_per_group(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='y', feature='x', ignore_feature=False,
+            target_on_y=False, ax=ax)
+
+        hist()
+
+        assert len(ax.patches) == 3
+        assert hist._original_f_values == ('first', 'second', 'third')
+
+    def test_grouped_bars_anchored_at_feature_baselines(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        """With `target_on_y=False`, bars grow upward (y-axis) from
+        each group's baseline position (0, 1, 2)."""
+        hist = Hist(
+            source=source, target='y', feature='x', ignore_feature=False,
+            target_on_y=False, ax=ax)
+
+        hist()
+
+        baselines = sorted(p.get_path().get_extents().y0 for p in ax.patches)
+        assert np.allclose(baselines, [0.0, 1.0, 2.0])
+
+    def test_grouped_bars_default_to_feature_space_height(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='y', feature='x', ignore_feature=False,
+            target_on_y=False, ax=ax)
+
+        hist()
+
+        for i, p in enumerate(ax.patches):
+            extent = p.get_path().get_extents()
+            assert extent.y1 - i == approx(CATEGORY.FEATURE_SPACE)
+
+    def test_height_overrides_default_feature_space(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='y', feature='x', ignore_feature=False,
+            height=2.0, target_on_y=False, ax=ax)
+
+        hist()
+
+        for i, p in enumerate(ax.patches):
+            extent = p.get_path().get_extents()
+            assert extent.y1 - i == approx(2.0)
+
+    def test_target_on_y_true_spreads_sideways(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        """With `target_on_y=True` (default), bars grow sideways
+        (x-axis) from each group's baseline, matching `GaussianKDE`."""
+        hist = Hist(
+            source=source, target='y', feature='x', ignore_feature=False,
+            ax=ax)
+
+        hist()
+
+        baselines = sorted(p.get_path().get_extents().x0 for p in ax.patches)
+        assert np.allclose(baselines, [0.0, 1.0, 2.0])
+
+    def test_label_feature_ticks_uses_original_values(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='y', feature='x', ignore_feature=False,
+            target_on_y=False, ax=ax)
+        hist()
+
+        hist.label_feature_ticks()
+
+        labels = [t.get_text() for t in ax.get_yticklabels()]
+        assert labels == ['first', 'second', 'third']
+
+    def test_grouped_bin_edges_span_each_groups_own_data_range(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='y', feature='x', ignore_feature=False,
+            bins=10, target_on_y=False, ax=ax)
+
+        hist()
+
+        for name, p in zip(('first', 'second', 'third'), ax.patches):
+            extent = p.get_path().get_extents()
+            group = source.loc[source['x'] == name, 'y']
+            assert extent.x0 <= group.min()
+            assert extent.x1 >= group.max()

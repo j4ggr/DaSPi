@@ -1638,7 +1638,8 @@ class LoessLine(Plotter):
         https://matplotlib.org/stable/api/markers_api.html, 
         by default None
     show_scatter : bool, optional
-        Flag indicating whether to show the individual points, 
+        Flag indicating whether to show the original, pre-fitting
+        observations as a scatter alongside the lowess line,
         by default False.
     show_fit_ci : bool, optional
         Flag indicating whether to show the confidence interval for
@@ -1746,15 +1747,24 @@ class LoessLine(Plotter):
     __slots__ = (
         'model',
         'show_fit_ci',
-        'show_scatter',)
+        'show_scatter',
+        '_raw')
     
     model: Loess | Lowess
     """The fitted results of the linear regression model."""
     show_scatter: bool
-    """Whether to show the individual points in the plot."""
+    """Whether to show the original, pre-fitting observations as a
+    scatter alongside the lowess line."""
     show_fit_ci: bool
     """Whether to show the confidence interval for the fitted lowess 
     line."""
+    _raw: DataFrame
+    """The pristine, pre-fitting target/feature pairs (columns renamed
+    to `PLOTTER.RAW_TARGET`/`PLOTTER.RAW_FEATURE`), used to draw the
+    original observations when `show_scatter` is True. Kept separate
+    from `self.source`, since the fitted lowess curve has its own
+    `n_points` sequence, independent of the number of raw
+    observations."""
 
     def __init__(
             self,
@@ -1779,6 +1789,8 @@ class LoessLine(Plotter):
         self.show_scatter = show_scatter
         self.show_fit_ci = show_fit_ci
         source = source[[target, feature]].copy()
+        self._raw = source.rename(
+            columns={target: PLOTTER.RAW_TARGET, feature: PLOTTER.RAW_FEATURE})
         Model_ = Loess if kind.upper() == 'LOESS' else Lowess
         self.model = Model_(source=source, target=target, feature=feature)
         self.model.fit(fraction=fraction, order=order, kernel=kernel)
@@ -1807,6 +1819,20 @@ class LoessLine(Plotter):
         kwds = KW.FIT_LINE | {'color': self.color}
         return kwds
     
+    @property
+    def raw_x(self) -> ArrayLike:
+        """Get values used for x-axis for the original, pre-fitting
+        observations (read-only)."""
+        name = PLOTTER.RAW_FEATURE if self.target_on_y else PLOTTER.RAW_TARGET
+        return self._raw[name]
+    
+    @property
+    def raw_y(self) -> ArrayLike:
+        """Get values used for y-axis for the original, pre-fitting
+        observations (read-only)."""
+        name = PLOTTER.RAW_TARGET if self.target_on_y else PLOTTER.RAW_FEATURE
+        return self._raw[name]
+    
     def __call__(
             self,
             kw_scatter: dict[str, Any] | None = None,
@@ -1834,7 +1860,7 @@ class LoessLine(Plotter):
         
         if self.show_scatter:
             kw_scatter = color | {'marker': self.marker} | (kw_scatter or {})
-            self.ax.scatter(self.x, self.y, **kw_scatter)
+            self.ax.scatter(self.raw_x, self.raw_y, **kw_scatter)
         if self.show_fit_ci:
             _kw_fit_ci: dict[str, Any] = KW.FIT_CI | color | (kw_fit_ci or {})
             lower = self.source[PLOTTER.LOWESS_LOW]
@@ -4734,13 +4760,25 @@ class CategoricalObservation(TransformPlotter):
         self.ax.plot(self.x, self.y, **_kwds)
 
 
-class Hist(Plotter):
+class Hist(TransformPlotter):
     """A histogram plotter that wraps ``matplotlib.axes.Axes.hist``.
 
-    Unlike most other plotters, the "feature" axis is not read from a
-    column of `source`: the bin edges and counts are both computed by
-    matplotlib itself directly from the target data, exactly as
-    ``Axes.hist`` would do.
+    By default (`ignore_feature=True`), the bin edges and counts are
+    computed by matplotlib itself directly from the (pooled) target
+    data, exactly as ``Axes.hist`` would do, and the "feature" axis has
+    no effect on the binning.
+
+    Set `ignore_feature=False` to instead compute one histogram per
+    feature group (e.g. one per categorical level) and draw each of
+    them as filled steps spreading sideways from that group's position
+    on the feature axis, mirroring the `ignore_feature`/`height`
+    convention of `GaussianKDE` and the other distribution plotters.
+    This is required to use `Hist` alongside `Violin`, `Box`,
+    `GaussianKDE`, etc. in a per-category comparison chart, since
+    ``Axes.hist`` itself has no notion of a feature-axis baseline to
+    offset multiple histograms from. In this mode, `histtype`, `align`,
+    `rwidth`, `log` and `stacked` are not used (`Axes.stairs` is used
+    to draw the steps instead of ``Axes.hist``).
 
     Parameters
     ----------
@@ -4751,9 +4789,10 @@ class Hist(Plotter):
         Column name of the target variable holding the raw values to be
         binned.
     feature : str, optional
-        Column name retained for chart integration. It has no effect on
-        the binning since the bins are computed from the target data
-        only, by default ''.
+        Column name of the feature variable for the plot, by default
+        ''. Only taken into account if `ignore_feature` is False;
+        otherwise the bins are computed from the (pooled) target data
+        only.
     bins : int | str | ArrayLike | None, optional
         Number of bins, a binning strategy name (e.g. 'auto', 'fd',
         'sturges', ...) or the bin edges themselves. See
@@ -4763,8 +4802,9 @@ class Hist(Plotter):
     bin_range : tuple[float, float] | None, optional
         The lower and upper range of the bins (passed on as `range` to
         ``Axes.hist``, renamed here to avoid shadowing the built-in). If
-        None, the range is simply `(target.min(), target.max())`.
-        Values outside the range are ignored, by default None.
+        None, the range is simply `(target.min(), target.max())` (per
+        feature group if `ignore_feature` is False). Values outside the
+        range are ignored, by default None.
     density : bool, optional
         If True, draw and return a probability density so that the area
         under the histogram integrates to 1, by default False.
@@ -4777,16 +4817,19 @@ class Hist(Plotter):
         counts in that bin plus all bins for smaller values. If -1, the
         direction of accumulation is reversed, by default False.
     histtype : {'bar', 'barstacked', 'step', 'stepfilled'}, optional
-        The type of histogram to draw, by default 'bar'.
+        The type of histogram to draw. Only used if `ignore_feature` is
+        True, by default 'bar'.
     align : {'left', 'mid', 'right'}, optional
         The horizontal alignment of the histogram bars relative to the
-        bin edges, by default 'mid'.
+        bin edges. Only used if `ignore_feature` is True, by default
+        'mid'.
     rwidth : float | None, optional
         The relative width of the bars as a fraction of the bin width.
-        Only used for `histtype` 'bar' or 'barstacked', by default None.
+        Only used for `histtype` 'bar' or 'barstacked' if
+        `ignore_feature` is True, by default None.
     log : bool, optional
-        If True, the count axis is set to a log scale, by default
-        False.
+        If True, the count axis is set to a log scale. Only used if
+        `ignore_feature` is True, by default False.
     stacked : bool, optional
         If True and multiple datasets are passed to a single `hist`
         call, the histograms are stacked on top of each other. Since
@@ -4794,7 +4837,33 @@ class Hist(Plotter):
         column), this only has an effect when `histtype` is
         'barstacked' and additional datasets have already been drawn on
         the same `ax` (e.g. by calling this plotter again for another
-        hue level), by default False.
+        hue level). Only used if `ignore_feature` is True,
+        by default False.
+    ignore_feature : bool, optional
+        Flag indicating whether the feature axis should be ignored. If
+        True (default), a single histogram is computed from the pooled
+        target data via ``Axes.hist``, exactly like today, and the
+        feature axis has no effect on the binning or positioning. If
+        False, one histogram is computed per feature group and each is
+        drawn as filled steps spreading from that group's position on
+        the feature axis (scaled to `height`), by default True.
+    height : float | None, optional
+        Maximum width the tallest bar of a histogram may reach on the
+        feature axis. Only used if `ignore_feature` is False. If None,
+        it defaults to `CATEGORY.FEATURE_SPACE`, by default None.
+    f_base : int | float, optional
+        Value that serves as the base location (offset) of the
+        feature values. Only taken into account if feature is not
+        given or `ignore_feature` is True, by default
+        `DEFAULT.FEATURE_BASE`.
+    skip_na : Literal['none', 'all', 'any'], optional
+        Flag indicating whether to skip missing values in the feature
+        grouped data. Only relevant if `ignore_feature` is False,
+        by default None
+        - None, no missing values are skipped
+        - 'all', grouped data is skipped if all values are missing
+        - 'any', grouped data is skipped if any value is missing
+
     target_on_y : bool, optional
         Flag indicating whether the target data is binned along the
         y-axis. Mirrors the convention used by `GaussianKDE` and the
@@ -4862,18 +4931,47 @@ class Hist(Plotter):
             bins=20,
             kw_call=dict(alpha=0.6))
     ```
+
+    Draw one histogram per feature group, spreading sideways from each
+    group's position on the feature axis (`ignore_feature=False`),
+    e.g. to use alongside `Violin`, `Box` or `GaussianKDE` in a
+    per-category comparison chart:
+
+    ```python
+    import numpy as np
+    import pandas as pd
+    import matplotlib.pyplot as plt
+    from daspi import Hist
+
+    fig, ax = plt.subplots()
+    df = pd.DataFrame(dict(
+        x = ['first'] * 50 + ['second'] * 50 + ['third'] * 50,
+        y = (
+            list(np.random.normal(loc=3, scale=1, size=50))
+            + list(np.random.normal(loc=4, scale=1, size=50))
+            + list(np.random.normal(loc=2, scale=1, size=50)))))
+    hist = Hist(
+        source=df, target='y', feature='x', ignore_feature=False, ax=ax)
+    hist()
+    hist.label_feature_ticks()
+    ```
     """
     __slots__ = (
+        '_height',
+        '_raw_target_data',
+        '_weights_series',
         'align',
         'bin_range',
         'bins',
         'cumulative',
         'density',
         'histtype',
+        'ignore_feature',
         'log',
         'rwidth',
         'stacked',
-        'weights')
+        'weights',
+    )
 
     bins: int | str | ArrayLike | None
     """Number of bins, binning strategy name, or bin edges."""
@@ -4886,15 +4984,34 @@ class Hist(Plotter):
     cumulative: bool | int
     """Whether (and in which direction) to accumulate the histogram."""
     histtype: Literal['bar', 'barstacked', 'step', 'stepfilled']
-    """The type of histogram to draw."""
+    """The type of histogram to draw. Only used if `ignore_feature` is
+    True."""
     align: Literal['left', 'mid', 'right']
-    """Horizontal alignment of the bars relative to the bin edges."""
+    """Horizontal alignment of the bars relative to the bin edges. Only
+    used if `ignore_feature` is True."""
     rwidth: float | None
-    """Relative width of the bars as a fraction of the bin width."""
+    """Relative width of the bars as a fraction of the bin width. Only
+    used if `ignore_feature` is True."""
     log: bool
-    """Whether the count axis is set to a log scale."""
+    """Whether the count axis is set to a log scale. Only used if
+    `ignore_feature` is True."""
     stacked: bool
-    """Whether multiple datasets drawn on the same axes are stacked."""
+    """Whether multiple datasets drawn on the same axes are stacked.
+    Only used if `ignore_feature` is True."""
+    ignore_feature: bool
+    """Whether the feature axis is ignored (single pooled histogram via
+    ``Axes.hist``) or used to position one histogram per feature group
+    (filled steps via ``Axes.stairs``)."""
+    _height: float | None
+    """Maximum width the tallest bar of a histogram may reach on the
+    feature axis. Only used if `ignore_feature` is False."""
+    _raw_target_data: Series
+    """The pristine, pooled target data as given at initialization,
+    used to draw the single histogram via ``Axes.hist`` if
+    `ignore_feature` is True."""
+    _weights_series: Series | None
+    """The given `weights`, aligned to the original source index, so
+    the correct subset can be sliced out for each feature group."""
 
     def __init__(
             self,
@@ -4912,22 +5029,16 @@ class Hist(Plotter):
             rwidth: float | None = None,
             log: bool = False,
             stacked: bool = False,
+            ignore_feature: bool = True,
+            height: float | None = None,
+            f_base: int | float = DEFAULT.FEATURE_BASE, # noqa: PYI041
+            skip_na: Literal['all', 'any'] | None = None,
             target_on_y: bool = True,
             color: str | None = None,
             ax: Axes | None = None,
             visible_spines: Literal['target', 'feature', 'none'] | None = None,
             hide_axis: Literal['target', 'feature', 'both'] | None = None,
             **kwds) -> None:
-        super().__init__(
-            source=source,
-            target=target,
-            feature=feature,
-            target_on_y=target_on_y,
-            color=color,
-            marker=None,
-            ax=ax,
-            visible_spines=visible_spines,
-            hide_axis=hide_axis)
         self.bins = bins
         self.bin_range = bin_range
         self.density = density
@@ -4938,6 +5049,31 @@ class Hist(Plotter):
         self.rwidth = rwidth
         self.log = log
         self.stacked = stacked
+        self.ignore_feature = ignore_feature
+
+        self._raw_target_data = source[target].copy()
+        self._weights_series = (
+            pd.Series(np.asarray(weights, dtype=float), index=source.index)
+            if weights is not None else None)
+
+        if feature and not ignore_feature:
+            height = height if height else CATEGORY.FEATURE_SPACE
+        else:
+            feature = PLOTTER.TRANSFORMED_FEATURE
+        self._height = height
+
+        super().__init__(
+            source=source,
+            target=target,
+            feature=feature,
+            f_base=f_base,
+            skip_na=skip_na,
+            target_on_y=target_on_y,
+            color=color,
+            ax=ax,
+            visible_spines=visible_spines,
+            hide_axis=hide_axis,
+            **kwds)
 
     @property
     def kw_default(self) -> dict[str, Any]:
@@ -4960,19 +5096,108 @@ class Hist(Plotter):
             'linewidth': plt.rcParams['lines.linewidth']}
         return kwds
 
+    @property
+    def kw_default_grouped(self) -> dict[str, Any]:
+        """Default keyword arguments for plotting one histogram per
+        feature group via ``Axes.stairs`` (read-only). Only used if
+        `ignore_feature` is False."""
+        facecolor = mcolors.to_rgba(self.color, alpha=COLOR.FILL_ALPHA) # type: ignore[attr-defined]
+        kwds = {
+            'fill': True,
+            'facecolor': facecolor,
+            'edgecolor': self.color,
+            'linewidth': plt.rcParams['lines.linewidth'],
+            'orientation': 'horizontal' if self.target_on_y else 'vertical'}
+        return kwds
+
+    def _resolved_bins(self) -> int | str | ArrayLike:
+        """Get the number of bins, resolving the matplotlib default
+        (`rcParams['hist.bins']`) if none was given (read-only)."""
+        return self.bins if self.bins is not None else plt.rcParams['hist.bins']
+
+    def transform(
+            self,
+            feature_data: float | int, # noqa: PYI041
+            target_data: Series
+            ) -> DataFrame:
+        """Compute the histogram (bin edges and counts) of the target
+        data for one feature group.
+
+        Parameters
+        ----------
+        feature_data : int | float
+            Base location (offset) of feature axis coming from 
+            `feature_grouped' generator.
+        target_data : pandas Series
+            feature grouped target data used for transformation, coming
+            from `feature_grouped' generator.
+
+        Returns
+        -------
+        data : pandas DataFrame
+            The transformed data source for the plot. The target column
+            holds the left edge of each bin, the feature column holds
+            the (scaled and offset) count or density of that bin, and
+            `PLOTTER.UPPER` holds the right edge of each bin.
+        """
+        weights = (
+            self._weights_series.loc[target_data.index].to_numpy()
+            if self._weights_series is not None else None)
+        counts, edges = np.histogram(
+            target_data,
+            bins=self._resolved_bins(),
+            range=self.bin_range,
+            density=self.density,
+            weights=weights)
+        counts = counts.astype(float)
+        if self.cumulative:
+            per_bin = counts * np.diff(edges) if self.density else counts
+            if self.cumulative < 0:
+                counts = np.cumsum(per_bin[::-1])[::-1]
+            else:
+                counts = np.cumsum(per_bin)
+        if self._height is not None and counts.max() > 0:
+            counts = counts / counts.max() * self._height
+
+        data = pd.DataFrame({
+            self.target: edges[:-1],
+            self.feature: feature_data + counts,
+            PLOTTER.UPPER: edges[1:],
+            PLOTTER.F_BASE_NAME: feature_data * np.ones(len(counts))})
+        return data
+
     def __call__(self, **kwds) -> None:
         """Perform the histogram plot operation.
+
+        If `ignore_feature` is True, a single histogram is drawn from
+        the pooled target data via ``Axes.hist``.
+
+        If `ignore_feature` is False, one histogram per feature group
+        is drawn as filled steps via ``Axes.stairs``, spreading from
+        that group's position on the feature axis.
 
         Parameters
         ----------
         **kwds
             Additional keyword arguments to be passed to the Axes
-            `hist` method. These are merged with (and override) the
-            default ones determined at initialization (e.g. bins,
-            range, density, histtype, ...).
+            `hist` method (if `ignore_feature` is True) or the Axes
+            `stairs` method (if `ignore_feature` is False). These are
+            merged with (and override) the default ones determined at
+            initialization (e.g. bins, range, density, histtype, ...).
         """
-        _kwds = self.kw_default | kwds
-        self.ax.hist(self.source[self.target], **_kwds)
+        if self.ignore_feature:
+            _kwds = self.kw_default | kwds
+            self.ax.hist(self._raw_target_data, **_kwds)
+            return
+
+        _kwds = self.kw_default_grouped | kwds
+        for f_base, group in self.source.groupby(
+                PLOTTER.F_BASE_NAME, observed=True):
+            upper_edge = float(group[PLOTTER.UPPER].iat[-1]) # pyright: ignore[reportArgumentType]
+            edges = np.append(group[self.target].to_numpy(), upper_edge)
+            values = group[self.feature].to_numpy()
+            self.ax.stairs(
+                values, edges, baseline=float(f_base), **_kwds) # pyright: ignore[reportArgumentType]
 
 
 class QuantileBoxes(SpreadOpacity, TransformPlotter):

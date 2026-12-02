@@ -1,4 +1,4 @@
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from datetime import date, datetime
 from typing import Literal, TypeVar
 
@@ -11,6 +11,7 @@ from pandas.core.series import Series
 __all__ = [
     'EstimationStrategy',
     'FloatOrArray',
+    'LegendDataArg',
     'LegendHandlesLabels',
     'LineStyle',
     'MosaicLayout',
@@ -54,6 +55,24 @@ density function (PDF).
 type LegendHandlesLabels = (
     tuple[tuple[Patch |Line2D, ...], tuple[str, ...]])
 """Type alias as tuple of maptlotlib legend handles and labels."""
+
+type LegendDataArg = (
+    dict[str, LegendHandlesLabels]
+    | Callable[
+        [dict[str, LegendHandlesLabels]], dict[str, LegendHandlesLabels]]
+    | Literal[False]
+    | None)
+"""Type alias for the `legend_data` argument of `Chart.label()`.
+    - None: use the automatically computed legend data unchanged.
+    - False: suppress the legend entirely.
+    - dict[str, LegendHandlesLabels]: use this dict instead of the
+      automatically computed one (full replacement).
+    - Callable: called with the automatically computed legend data and
+      must return the dict to actually use. The easiest way to modify
+      or append to the automatically computed legend data (hue, shape,
+      size, stripes, smoothing) without reconstructing it from
+      scratch.
+"""
 
 type LineStyle = (
     Literal[

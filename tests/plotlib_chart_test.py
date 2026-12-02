@@ -483,3 +483,102 @@ class TestChartFormatting:
         assert hasattr(chart, 'label_facets')
         assert chart.label_facets.xlabel_angle == 45
         assert chart.label_facets.ylabel_angle == 15
+
+
+class TestLegendData:
+    """Covers the `legend_data` argument of `label()`: None (default),
+    False (suppress), a dict (full replacement), and a callable
+    (modify/append to the automatically computed legend data)."""
+
+    @pytest.fixture
+    def sample_data(self) -> pd.DataFrame:
+        return pd.DataFrame({
+            'x': [1, 2, 3, 4, 5, 6],
+            'y': [2, 4, 6, 8, 10, 12],
+            'category': ['A', 'B', 'A', 'B', 'A', 'B'],
+        })
+
+    @pytest.fixture
+    def extra_handle(self) -> tuple:
+        from matplotlib.lines import Line2D
+        return ((Line2D([0], [0], color='black'),), ('extra',))
+
+    def test_single_chart_default_uses_automatic_legend_data(
+            self, sample_data: pd.DataFrame) -> None:
+        chart = SingleChart(
+            sample_data, target='y', feature='x', hue='category'
+        ).plot(Scatter).label()
+        assert 'category' in chart.label_facets.legend_data
+        assert chart.label_facets.legend_data['category'][1] == ('A', 'B')
+        assert chart.label_facets.legend is not None
+
+    def test_single_chart_false_suppresses_legend(
+            self, sample_data: pd.DataFrame) -> None:
+        chart = SingleChart(
+            sample_data, target='y', feature='x', hue='category'
+        ).plot(Scatter).label(legend_data=False)
+        assert chart.label_facets.legend_data == {}
+        assert chart.label_facets.legend is None
+
+    def test_single_chart_dict_replaces_automatic_legend_data(
+            self, sample_data: pd.DataFrame, extra_handle: tuple) -> None:
+        replacement = {'Custom': extra_handle}
+        chart = SingleChart(
+            sample_data, target='y', feature='x', hue='category'
+        ).plot(Scatter).label(legend_data=replacement)
+        assert chart.label_facets.legend_data == replacement
+
+    def test_single_chart_callable_appends_to_automatic_legend_data(
+            self, sample_data: pd.DataFrame, extra_handle: tuple) -> None:
+        chart = SingleChart(
+            sample_data, target='y', feature='x', hue='category'
+        ).plot(Scatter).label(
+            legend_data=lambda data: {**data, 'Custom': extra_handle})
+        assert 'category' in chart.label_facets.legend_data
+        assert chart.label_facets.legend_data['Custom'] == extra_handle
+        assert chart.label_facets.legend_data['category'][1] == ('A', 'B')
+
+    def test_single_chart_callable_removes_an_automatic_entry(
+            self, sample_data: pd.DataFrame) -> None:
+        chart = SingleChart(
+            sample_data, target='y', feature='x', hue='category'
+        ).plot(Scatter).label(
+            legend_data=lambda data: {
+                k: v for k, v in data.items() if k != 'category'})
+        assert chart.label_facets.legend_data == {}
+
+    def test_joint_chart_false_suppresses_legend(
+            self, sample_data: pd.DataFrame) -> None:
+        chart = JointChart(
+            sample_data, target='y', feature='x', hue='category',
+            ncols=1, nrows=1
+        ).plot(Scatter).label(legend_data=False)
+        assert chart.label_facets.legend_data == {}
+        assert chart.label_facets.legend is None
+
+    def test_joint_chart_callable_appends_to_automatic_legend_data(
+            self, sample_data: pd.DataFrame, extra_handle: tuple) -> None:
+        chart = JointChart(
+            sample_data, target='y', feature='x', hue='category',
+            ncols=1, nrows=1
+        ).plot(Scatter).label(
+            legend_data=lambda data: {**data, 'Custom': extra_handle})
+        assert 'category' in chart.label_facets.legend_data
+        assert chart.label_facets.legend_data['Custom'] == extra_handle
+
+    def test_multivariate_chart_false_suppresses_legend(
+            self, sample_data: pd.DataFrame) -> None:
+        chart = MultivariateChart(
+            sample_data, target='y', feature='x', hue='category', col='category'
+        ).plot(Scatter).label(legend_data=False)
+        assert chart.label_facets.legend_data == {}
+        assert chart.label_facets.legend is None
+
+    def test_multivariate_chart_callable_appends_to_automatic_legend_data(
+            self, sample_data: pd.DataFrame, extra_handle: tuple) -> None:
+        chart = MultivariateChart(
+            sample_data, target='y', feature='x', hue='category', col='category'
+        ).plot(Scatter).label(
+            legend_data=lambda data: {**data, 'Custom': extra_handle})
+        assert 'category' in chart.label_facets.legend_data
+        assert chart.label_facets.legend_data['Custom'] == extra_handle

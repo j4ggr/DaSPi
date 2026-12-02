@@ -70,6 +70,7 @@ from pandas.core.series import Series
 
 from .._typing import (
     EstimationStrategy,
+    LegendDataArg,
     LegendHandlesLabels,
     MosaicLayout,
     ShareAxisProperty,
@@ -309,6 +310,39 @@ class Chart(ABC):
         ignore_types = (HideSubplot, SkipSubplot)
         return [p for p in self._plots if not isinstance(p, ignore_types)]
     
+    @property
+    @abstractmethod
+    def legend_data(self) -> dict[str, LegendHandlesLabels]:
+        """Get dictionary of automatically computed legend handles and
+        labels (read-only).
+            - keys: titles as str
+            - values: handles and labels as tuple of tuples"""
+    
+    def _resolve_legend_data(
+            self, legend_data: LegendDataArg
+            ) -> dict[str, LegendHandlesLabels]:
+        """Resolve the `legend_data` argument of `label()` against the
+        automatically computed `legend_data` property.
+
+        Parameters
+        ----------
+        legend_data : dict | Callable | False | None
+            See `label()` for the accepted values and their meaning.
+
+        Returns
+        -------
+        dict[str, LegendHandlesLabels]
+            The legend data to pass on to `LabelFacets`. An empty dict
+            means no legend is drawn.
+        """
+        if legend_data is False:
+            return {}
+        if legend_data is None:
+            return self.legend_data
+        if callable(legend_data):
+            return legend_data(self.legend_data)
+        return legend_data
+    
     @abstractmethod
     def _axis_label_(
             self, label: Any, is_target: bool) -> str | tuple[str, ...]:
@@ -419,6 +453,7 @@ class Chart(ABC):
             feature_label: bool | str = '',
             target_label: bool | str = '',
             info: bool | str = False,
+            legend_data: LegendDataArg = None,
             ) -> Self:
         """Add labels and titles to the chart.
 
@@ -447,6 +482,27 @@ class Chart(ABC):
             provided, it will be shown next to the date and user,
             separated by a comma. By default, no additional information
             is displayed.
+        legend_data : dict[str, LegendHandlesLabels] | Callable | False | None, optional
+            Controls the legend(s) added in addition to the
+            automatically computed ones (hue, shape, size, stripes,
+            smoothing lines), by default None.
+            - None: use the automatically computed legend data
+              unchanged.
+            - False: suppress the legend entirely, even if hue/shape/
+              size/stripes/smoothing would otherwise add one.
+            - dict[str, LegendHandlesLabels]: use this dict instead of
+              the automatically computed one (full replacement). Keys
+              become legend titles; values are a tuple of handles and
+              a tuple of labels.
+            - Callable: called with the automatically computed legend
+              data and must return the dict to actually use. This is
+              the easiest way to modify or append to the automatically
+              computed legend data without reconstructing it from
+              scratch, e.g.
+              `lambda data: {**data, 'Custom': ((handle,), ('label',))}`
+              to append, or `lambda data: {k: v for k, v in
+              data.items() if k != 'size'}` to drop one of the
+              automatic legends.
 
         Returns
         -------
@@ -874,7 +930,7 @@ class SingleChart(Chart):
             handle_label[self.size] = self.sizing.handles_labels()
         if hasattr(self, 'stripes_facets'):
             handle_label[STR['stripes']] = self.stripes_facets.handles_labels()
-        smoothers = {
+        smoothers = { # TODO: this should probably be refactored to handle other types of plots as well
             label: Line2D(
                 xdata=[], ydata=[], color=plot.color, **KW.FIT_LINE_HANDLE)
             for plot in self._plots
@@ -1343,6 +1399,7 @@ class SingleChart(Chart):
             feature_label: bool | str = '',
             target_label: bool | str = '',
             info: bool | str = False,
+            legend_data: LegendDataArg = None,
             feature_formatter: Formatter | Callable | None = None,
             target_formatter: Formatter | Callable | None = None,
             feature_angle: float = 0.0,
@@ -1381,6 +1438,27 @@ class SingleChart(Chart):
             provided, it will be shown next to the date and user,
             separated by a comma. By default, no additional information
             is displayed.
+        legend_data : dict[str, LegendHandlesLabels] | Callable | False | None, optional
+            Controls the legend(s) added in addition to the
+            automatically computed ones (hue, shape, size, stripes,
+            smoothing lines), by default None.
+            - None: use the automatically computed legend data
+              unchanged.
+            - False: suppress the legend entirely, even if hue/shape/
+              size/stripes/smoothing would otherwise add one.
+            - dict[str, LegendHandlesLabels]: use this dict instead of
+              the automatically computed one (full replacement). Keys
+              become legend titles; values are a tuple of handles and
+              a tuple of labels.
+            - Callable: called with the automatically computed legend
+              data and must return the dict to actually use. This is
+              the easiest way to modify or append to the automatically
+              computed legend data without reconstructing it from
+              scratch, e.g.
+              `lambda data: {**data, 'Custom': ((handle,), ('label',))}`
+              to append, or `lambda data: {k: v for k, v in
+              data.items() if k != 'size'}` to drop one of the
+              automatic legends.
         feature_formatter : Formatter | Callable | str | None, optional
             Formatter for the feature axis tick labels. Supports 
             multiple input types for maximum flexibility:
@@ -1558,7 +1636,7 @@ class SingleChart(Chart):
             xlabel_align=xlabel_align,  # type: ignore
             ylabel_align=ylabel_align,  # type: ignore
             info=info,
-            legend_data=self.legend_data)
+            legend_data=self._resolve_legend_data(legend_data))
         self.label_facets.draw()
 
         return self
@@ -2161,6 +2239,7 @@ class JointChart(Chart):
             feature_label: str | bool | tuple = '', 
             target_label: str | bool | tuple = '', 
             info: bool | str = False,
+            legend_data: LegendDataArg = None,
             axes_titles: tuple[str, ...] = (),
             rows: tuple[str, ...] = (),
             cols: tuple[str, ...] = (),
@@ -2194,6 +2273,27 @@ class JointChart(Chart):
             provided, it will be shown next to the date and user,
             separated by a comma. By default, no additional information
             is displayed.
+        legend_data : dict[str, LegendHandlesLabels] | Callable | False | None, optional
+            Controls the legend(s) added in addition to the
+            automatically computed ones (hue, shape, size, stripes,
+            smoothing lines), by default None.
+            - None: use the automatically computed legend data
+              unchanged.
+            - False: suppress the legend entirely, even if hue/shape/
+              size/stripes/smoothing would otherwise add one.
+            - dict[str, LegendHandlesLabels]: use this dict instead of
+              the automatically computed one (full replacement). Keys
+              become legend titles; values are a tuple of handles and
+              a tuple of labels.
+            - Callable: called with the automatically computed legend
+              data and must return the dict to actually use. This is
+              the easiest way to modify or append to the automatically
+              computed legend data without reconstructing it from
+              scratch, e.g.
+              `lambda data: {**data, 'Custom': ((handle,), ('label',))}`
+              to append, or `lambda data: {k: v for k, v in
+              data.items() if k != 'size'}` to drop one of the
+              automatic legends.
         axes_titles : tuple[str, ...]
             Title for each Axes, by default ()
         rows: tuple[str, ...], optional
@@ -2240,7 +2340,7 @@ class JointChart(Chart):
             row_title=row_title,
             col_title=col_title,
             axes_titles=axes_titles,
-            legend_data=self.legend_data,
+            legend_data=self._resolve_legend_data(legend_data),
             **kwds)
         self.label_facets.draw()
         return self
@@ -2612,6 +2712,7 @@ class MultivariateChart(SingleChart):
             feature_label: str | bool | None = '',
             target_label: str | bool | None = '',
             info: bool | str = False,
+            legend_data: LegendDataArg = None,
             row_title: str = '',
             col_title: str = '',
             feature_formatter: Formatter | Callable | None = None,
@@ -2652,6 +2753,27 @@ class MultivariateChart(SingleChart):
             provided, it will be shown next to the date and user,
             separated by a comma. By default, no additional information
             is displayed.
+        legend_data : dict[str, LegendHandlesLabels] | Callable | False | None, optional
+            Controls the legend(s) added in addition to the
+            automatically computed ones (hue, shape, size, stripes,
+            smoothing lines), by default None.
+            - None: use the automatically computed legend data
+              unchanged.
+            - False: suppress the legend entirely, even if hue/shape/
+              size/stripes/smoothing would otherwise add one.
+            - dict[str, LegendHandlesLabels]: use this dict instead of
+              the automatically computed one (full replacement). Keys
+              become legend titles; values are a tuple of handles and
+              a tuple of labels.
+            - Callable: called with the automatically computed legend
+              data and must return the dict to actually use. This is
+              the easiest way to modify or append to the automatically
+              computed legend data without reconstructing it from
+              scratch, e.g.
+              `lambda data: {**data, 'Custom': ((handle,), ('label',))}`
+              to append, or `lambda data: {k: v for k, v in
+              data.items() if k != 'size'}` to drop one of the
+              automatic legends.
         row_title : str, optional
             The title for the row facet variable, displayed on the right
             side of the figure. If not provided and row faceting is used,
@@ -2824,6 +2946,6 @@ class MultivariateChart(SingleChart):
             info=info,
             row_title=row_title,
             col_title=col_title,
-            legend_data=self.legend_data)
+            legend_data=self._resolve_legend_data(legend_data))
         self.label_facets.draw()
         return self
