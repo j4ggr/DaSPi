@@ -160,6 +160,8 @@ nav:
         - Plotter: plotlib/plotter/plotter.md
         - Scatter: plotlib/plotter/scatter.md
         - Line: plotlib/plotter/line.md
+        - Stairs: plotlib/plotter/stairs.md
+        - Step: plotlib/plotter/step.md
         - Stem: plotlib/plotter/stem.md
         - LinearRegressionLine: plotlib/plotter/linear-regression-line.md
         - LoessLine: plotlib/plotter/loess-line.md

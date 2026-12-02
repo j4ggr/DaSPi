@@ -16,6 +16,13 @@ __Types of changes__:
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-02
+
+### Added
+
+- **Plotlib**: New `Stairs` plotter draws stepwise constant values with configurable edges, baseline, orientation and optional filling via Matplotlib's `Axes.stairs`.
+- **Plotlib**: New `Step` plotter draws feature/target positions as step curves, with configurable `'pre'`, `'post'` or `'mid'` placement and optional point markers.
+
 ## [2.8.0] - 2026-11-06
 
 ### Added
