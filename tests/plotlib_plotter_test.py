@@ -4,16 +4,17 @@ import pytest
 import matplotlib
 matplotlib.use('Agg')
 
+from pathlib import Path
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-
-from pytest import approx
-from pathlib import Path
 from matplotlib.axes import Axes
-from matplotlib.lines import Line2D
 from matplotlib.colors import to_hex
-from matplotlib.patches import Patch
+from matplotlib.container import BarContainer
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch, Polygon
+from pytest import approx
 
 sys.path.append(Path(__file__).parent.resolve()) # type: ignore
 
@@ -1306,3 +1307,133 @@ class TestFittedDensity:
             strategy='norm', cumulative=True, ax=ax)
         fd()
         assert len(ax.lines) > 0
+
+
+class TestHist:
+
+    @pytest.fixture
+    def source(self) -> pd.DataFrame:
+        np.random.seed(0)
+        return pd.DataFrame({'value': np.random.normal(5, 1, 100)})
+
+    @pytest.fixture
+    def ax(self) -> Axes:
+        return plt.subplots(1, 1)[1]
+
+    def test_default_orientation_is_horizontal(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        """Mirrors `GaussianKDE`: `target_on_y=True` (default) puts the
+        target data on the y-axis and spreads the counts sideways."""
+        hist = Hist(source=source, target='value', ax=ax)
+        assert hist.kw_default['orientation'] == 'horizontal'
+
+    def test_target_on_y_false_sets_vertical_orientation(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', target_on_y=False, ax=ax)
+        assert hist.kw_default['orientation'] == 'vertical'
+
+    def test_call_draws_bar_histogram_with_all_counts(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', bins=10, target_on_y=False,
+            ax=ax)
+
+        hist()
+
+        assert len(ax.patches) == 10
+        assert len(ax.containers) == 1
+        assert isinstance(ax.containers[0], BarContainer)
+        counts = sum(p.get_height() for p in ax.patches) # type: ignore[attr-defined]
+        assert counts == approx(len(source))
+
+    def test_call_respects_bins_parameter(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', bins=5, target_on_y=False,
+            ax=ax)
+
+        hist()
+
+        assert len(ax.patches) == 5
+
+    def test_call_kwds_override_init_bins(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', bins=10, target_on_y=False,
+            ax=ax)
+
+        hist(bins=5)
+
+        assert len(ax.patches) == 5
+
+    def test_call_density_normalizes_area_to_one(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', bins=10, target_on_y=False,
+            density=True, ax=ax)
+
+        hist()
+
+        heights = np.array([p.get_height() for p in ax.patches]) # type: ignore[attr-defined]
+        widths = np.array([p.get_width() for p in ax.patches]) # type: ignore[attr-defined]
+        assert (heights * widths).sum() == approx(1.0)
+
+    def test_call_bin_range_restricts_edges(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', target_on_y=False, bins=5,
+            bin_range=(0, 10), ax=ax)
+
+        hist()
+
+        lefts = sorted({round(p.get_x(), 5) for p in ax.patches}) # type: ignore[attr-defined]
+        assert lefts[0] == approx(0.0)
+        assert lefts[-1] + ax.patches[-1].get_width() == approx(10.0) # type: ignore[attr-defined]
+
+    def test_call_with_weights_scales_counts(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        weights = np.full(len(source), 2.0)
+        hist = Hist(
+            source=source, target='value', bins=10, target_on_y=False,
+            weights=weights, ax=ax)
+
+        hist()
+
+        counts = sum(p.get_height() for p in ax.patches) # type: ignore[attr-defined]
+        assert counts == approx(2 * len(source))
+
+    def test_call_facecolor_and_edgecolor_from_color(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', target_on_y=False,
+            color='firebrick', ax=ax)
+
+        hist()
+
+        patch = ax.patches[-1]
+        assert to_hex(patch.get_edgecolor()) == to_hex('firebrick') # type: ignore[attr-defined]
+        assert patch.get_facecolor()[-1] == approx(COLOR.FILL_ALPHA) # type: ignore[attr-defined]
+
+    def test_call_step_histtype_is_unfilled_polygon(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', target_on_y=False,
+            histtype='step', ax=ax)
+
+        hist()
+
+        assert len(ax.patches) == 1
+        assert isinstance(ax.patches[-1], Polygon)
+        assert ax.patches[-1].get_fill() == False
+
+    def test_call_orientation_places_data_on_expected_axis(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        hist = Hist(
+            source=source, target='value', target_on_y=True, bins=10,
+            ax=ax)
+
+        hist()
+
+        counts = sum(p.get_width() for p in ax.patches) # type: ignore[attr-defined]
+        assert counts == approx(len(source))

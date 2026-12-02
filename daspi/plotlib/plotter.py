@@ -41,6 +41,7 @@ Distribution marks:
 - ``GaussianKDE`` — univariate kernel density estimate plotted as a
   filled or outlined curve.
 - ``GaussianKDEContour`` — bivariate KDE rendered as contour lines.
+- ``Hist`` — histogram drawn via ``Axes.hist``.
 - ``QuantileBoxes`` — box-and-whisker plot variants (IQR, min-max,
   percentile fences).
 - ``Violin`` — violin plot (symmetric KDE mirrored about a centre
@@ -156,6 +157,7 @@ __all__ = [
     'GaussianKDEContour',
     'GaussianKDEContourUnivariate',
     'HideSubplot',
+    'Hist',
     'Jitter',
     'Line',
     'LinearRegressionLine',
@@ -4669,6 +4671,247 @@ class CategoricalObservation(TransformPlotter):
         """
         _kwds = self.kw_default | kwds
         self.ax.plot(self.x, self.y, **_kwds)
+
+
+class Hist(Plotter):
+    """A histogram plotter that wraps ``matplotlib.axes.Axes.hist``.
+
+    Unlike most other plotters, the "feature" axis is not read from a
+    column of `source`: the bin edges and counts are both computed by
+    matplotlib itself directly from the target data, exactly as
+    ``Axes.hist`` would do.
+
+    Parameters
+    ----------
+    source : pandas DataFrame
+        Pandas long format DataFrame containing the data source for the
+        plot.
+    target : str
+        Column name of the target variable holding the raw values to be
+        binned.
+    feature : str, optional
+        Column name retained for chart integration. It has no effect on
+        the binning since the bins are computed from the target data
+        only, by default ''.
+    bins : int | str | ArrayLike | None, optional
+        Number of bins, a binning strategy name (e.g. 'auto', 'fd',
+        'sturges', ...) or the bin edges themselves. See
+        `numpy.histogram_bin_edges` for the accepted strategy names. If
+        None, matplotlib's default (`rcParams['hist.bins']`) is used,
+        by default None.
+    bin_range : tuple[float, float] | None, optional
+        The lower and upper range of the bins (passed on as `range` to
+        ``Axes.hist``, renamed here to avoid shadowing the built-in). If
+        None, the range is simply `(target.min(), target.max())`.
+        Values outside the range are ignored, by default None.
+    density : bool, optional
+        If True, draw and return a probability density so that the area
+        under the histogram integrates to 1, by default False.
+    weights : ArrayLike | None, optional
+        An array of weights, of the same shape as the target data. Each
+        value only contributes its associated weight towards the bin
+        count instead of 1, by default None.
+    cumulative : bool | int, optional
+        If True, a histogram is computed where each bin gives the
+        counts in that bin plus all bins for smaller values. If -1, the
+        direction of accumulation is reversed, by default False.
+    histtype : {'bar', 'barstacked', 'step', 'stepfilled'}, optional
+        The type of histogram to draw, by default 'bar'.
+    align : {'left', 'mid', 'right'}, optional
+        The horizontal alignment of the histogram bars relative to the
+        bin edges, by default 'mid'.
+    rwidth : float | None, optional
+        The relative width of the bars as a fraction of the bin width.
+        Only used for `histtype` 'bar' or 'barstacked', by default None.
+    log : bool, optional
+        If True, the count axis is set to a log scale, by default
+        False.
+    stacked : bool, optional
+        If True and multiple datasets are passed to a single `hist`
+        call, the histograms are stacked on top of each other. Since
+        this plotter always draws exactly one dataset (the target
+        column), this only has an effect when `histtype` is
+        'barstacked' and additional datasets have already been drawn on
+        the same `ax` (e.g. by calling this plotter again for another
+        hue level), by default False.
+    target_on_y : bool, optional
+        Flag indicating whether the target data is binned along the
+        y-axis. Mirrors the convention used by `GaussianKDE` and the
+        other distribution plotters: if True (default), the target
+        values are plotted on the y-axis and the counts spread
+        sideways on the x-axis (`orientation='horizontal'`), useful
+        e.g. for a marginal panel next to a vertical scatter plot. If
+        False, the target values are plotted on the x-axis and the
+        counts go upwards on the y-axis (`orientation='vertical'`),
+        which is the classic, upright histogram look. By default True.
+    color : str | None, optional
+        Color to be used to draw the bars. If None, the first color
+        from the color cycle is used, by default None.
+    ax : matplotlib.axes.Axes | None, optional
+        The axes object for the plot. If None, the current axes is 
+        fetched using `plt.gca()`. If no axes are available, a new one 
+        is created. Defaults to None.
+    visible_spines : Literal['target', 'feature', 'none'] | None, optional
+        Specifies which spines are visible, the others are hidden.
+        If 'none', no spines are visible. If None, the spines are drawn
+        according to the stylesheet. Defaults to None.
+    hide_axis : Literal['target', 'feature', 'both'] | None, optional
+        Specifies which axes should be hidden. If None, both axes 
+        are displayed. Defaults to None.
+    **kwds:
+        Those arguments have no effect. Only serves to catch further
+        arguments that have no use here (occurs when this class is 
+        used within chart objects).
+
+    Examples
+    --------
+    Apply to an existing Axes object (classic, upright histogram):
+
+    ```python
+    import numpy as np
+    import pandas as pd
+    import matplotlib.pyplot as plt
+    from daspi import Hist
+
+    fig, ax = plt.subplots()
+    df = pd.DataFrame(dict(y=np.random.normal(loc=3, scale=1, size=200)))
+    hist = Hist(source=df, target='y', target_on_y=False, ax=ax)
+    hist(bins=20)
+    ```
+
+    Apply using the plot method of a DaSPi Chart object:
+
+    ```python
+    import numpy as np
+    import daspi as dsp
+    import pandas as pd
+
+    df = pd.DataFrame(dict(
+        species=['a'] * 100 + ['b'] * 100,
+        y=(
+            list(np.random.normal(loc=3, scale=1, size=100))
+            + list(np.random.normal(loc=5, scale=1, size=100)))))
+    chart = dsp.SingleChart(
+            source=df,
+            target='y',
+            hue='species',
+            target_on_y=False,
+        ).plot(
+            dsp.Hist,
+            bins=20,
+            kw_call=dict(alpha=0.6))
+    ```
+    """
+    __slots__ = (
+        'align',
+        'bin_range',
+        'bins',
+        'cumulative',
+        'density',
+        'histtype',
+        'log',
+        'rwidth',
+        'stacked',
+        'weights')
+
+    bins: int | str | ArrayLike | None
+    """Number of bins, binning strategy name, or bin edges."""
+    bin_range: tuple[float, float] | None
+    """The lower and upper range of the bins (`range` in ``Axes.hist``)."""
+    density: bool
+    """Whether to draw a probability density instead of counts."""
+    weights: ArrayLike | None
+    """An array of weights for each target value."""
+    cumulative: bool | int
+    """Whether (and in which direction) to accumulate the histogram."""
+    histtype: Literal['bar', 'barstacked', 'step', 'stepfilled']
+    """The type of histogram to draw."""
+    align: Literal['left', 'mid', 'right']
+    """Horizontal alignment of the bars relative to the bin edges."""
+    rwidth: float | None
+    """Relative width of the bars as a fraction of the bin width."""
+    log: bool
+    """Whether the count axis is set to a log scale."""
+    stacked: bool
+    """Whether multiple datasets drawn on the same axes are stacked."""
+
+    def __init__(
+            self,
+            source: DataFrame,
+            target: str,
+            feature: str = '',
+            bins: int | str | ArrayLike | None = None,
+            bin_range: tuple[float, float] | None = None,
+            density: bool = False,
+            weights: ArrayLike | None = None,
+            cumulative: bool | int = False,
+            histtype: Literal[
+                'bar', 'barstacked', 'step', 'stepfilled'] = 'bar',
+            align: Literal['left', 'mid', 'right'] = 'mid',
+            rwidth: float | None = None,
+            log: bool = False,
+            stacked: bool = False,
+            target_on_y: bool = True,
+            color: str | None = None,
+            ax: Axes | None = None,
+            visible_spines: Literal['target', 'feature', 'none'] | None = None,
+            hide_axis: Literal['target', 'feature', 'both'] | None = None,
+            **kwds) -> None:
+        super().__init__(
+            source=source,
+            target=target,
+            feature=feature,
+            target_on_y=target_on_y,
+            color=color,
+            marker=None,
+            ax=ax,
+            visible_spines=visible_spines,
+            hide_axis=hide_axis)
+        self.bins = bins
+        self.bin_range = bin_range
+        self.density = density
+        self.weights = weights
+        self.cumulative = cumulative
+        self.histtype = histtype
+        self.align = align
+        self.rwidth = rwidth
+        self.log = log
+        self.stacked = stacked
+
+    @property
+    def kw_default(self) -> dict[str, Any]:
+        """Default keyword arguments for plotting (read-only)"""
+        facecolor = mcolors.to_rgba(self.color, alpha=COLOR.FILL_ALPHA) # type: ignore[attr-defined]
+        kwds = {
+            'bins': self.bins,
+            'range': self.bin_range,
+            'density': self.density,
+            'weights': self.weights,
+            'cumulative': self.cumulative,
+            'histtype': self.histtype,
+            'align': self.align,
+            'rwidth': self.rwidth,
+            'log': self.log,
+            'stacked': self.stacked,
+            'orientation': 'horizontal' if self.target_on_y else 'vertical',
+            'facecolor': facecolor,
+            'edgecolor': self.color,
+            'linewidth': plt.rcParams['lines.linewidth']}
+        return kwds
+
+    def __call__(self, **kwds) -> None:
+        """Perform the histogram plot operation.
+
+        Parameters
+        ----------
+        **kwds
+            Additional keyword arguments to be passed to the Axes
+            `hist` method. These are merged with (and override) the
+            default ones determined at initialization (e.g. bins,
+            range, density, histtype, ...).
+        """
+        _kwds = self.kw_default | kwds
+        self.ax.hist(self.source[self.target], **_kwds)
 
 
 class QuantileBoxes(SpreadOpacity, TransformPlotter):
