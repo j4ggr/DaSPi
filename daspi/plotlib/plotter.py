@@ -25,6 +25,8 @@ Continuous marks:
 - ``Scatter`` — scatter plot with optional hue, shape, and size
   encoding.
 - ``Line`` — line plot connecting consecutive observations.
+- ``Stairs`` — stepwise constant plot defined by values and edges.
+- ``Step`` — step plot through feature and target positions.
 - ``Stem`` — stem (lollipop) plot.
 - ``LinearRegressionLine`` — OLS regression line with an optional
   confidence band.
@@ -169,8 +171,10 @@ __all__ = [
     'Scatter',
     'SkipSubplot',
     'SpreadWidth',
+    'Stairs',
     'StandardErrorMean',
     'Stem',
+    'Step',
     'Stripe',
     'StripeArea',
     'StripeLine',
@@ -1028,6 +1032,143 @@ class Line(Plotter):
         alpha = COLOR.MARKER_ALPHA if marker is not None else None
         _kwds = self.kw_default | {'marker': marker, 'alpha': alpha} | kwds
         self.ax.plot(self.x, self.y, **_kwds)
+
+
+class Stairs(Plotter):
+    """A stepwise constant plotter with optional bin edges.
+
+    The target column supplies the step values. When no edges are given,
+    Matplotlib assigns consecutive integer edges starting at zero.
+
+    Parameters
+    ----------
+    source : pandas DataFrame
+        Pandas long format DataFrame containing the data source for the
+        plot.
+    target : str
+        Column name containing the step values.
+    feature : str, optional
+        Column name retained for chart integration. It is not used as
+        edges because stairs require one more edge than value.
+    edges : array-like or None, optional
+        The step positions. The sequence must contain one more item than
+        the target column. If None, consecutive integer edges are used.
+    baseline : float, array-like, or None, optional
+        Baseline of the stairs, by default 0.
+    fill : bool, optional
+        Whether to fill the area below the stairs, by default False.
+    target_on_y : bool, optional
+        Flag indicating whether the target values are plotted on the
+        y-axis, by default True.
+    color : str or None, optional
+        Color used to draw the stairs. If None, the first color from the
+        color cycle is used.
+    ax : matplotlib.axes.Axes or None, optional
+        Axes to draw on. If None, the current axes are used.
+    visible_spines : Literal['target', 'feature', 'none'] or None, optional
+        Which spines should remain visible.
+    hide_axis : Literal['target', 'feature', 'both'] or None, optional
+        Which axes should be hidden.
+    **kwds:
+        Additional arguments accepted for chart compatibility.
+    """
+    __slots__ = ('baseline', 'edges', 'fill')
+
+    baseline: float | ArrayLike | None
+    """Baseline of the stairs."""
+    edges: ArrayLike | None
+    """Positions of the stairs edges."""
+    fill: bool
+    """Whether the area below the stairs is filled."""
+
+    def __init__(
+            self,
+            source: DataFrame,
+            target: str,
+            feature: str = '',
+            edges: ArrayLike | None = None,
+            baseline: float | ArrayLike | None = 0,
+            fill: bool = False,
+            target_on_y: bool = True,
+            color: str | None = None,
+            ax: Axes | None = None,
+            visible_spines: Literal['target', 'feature', 'none'] | None = None,
+            hide_axis: Literal['target', 'feature', 'both'] | None = None,
+            **kwds) -> None:
+        super().__init__(
+            source=source,
+            target=target,
+            feature=feature,
+            target_on_y=target_on_y,
+            color=color,
+            marker=None,
+            ax=ax,
+            visible_spines=visible_spines,
+            hide_axis=hide_axis)
+        self.edges = edges
+        self.baseline = baseline
+        self.fill = fill
+
+    @property
+    def kw_default(self) -> dict[str, Any]:
+        """Default keyword arguments for plotting (read-only)."""
+        return {
+            'color': self.color,
+            'orientation': 'vertical' if self.target_on_y else 'horizontal',
+            'baseline': self.baseline,
+            'fill': self.fill}
+
+    def __call__(self, edges: ArrayLike | None = None, **kwds) -> None:
+        """Draw the stairs.
+
+        Parameters
+        ----------
+        edges : array-like or None, optional
+            Step positions overriding the edges provided at
+            initialization. If None, the initialized edges are used.
+        **kwds:
+            Additional keyword arguments passed to ``Axes.stairs``.
+        """
+        _kwds = self.kw_default | kwds
+        _edges = self.edges if edges is None else edges
+        self.ax.stairs(self.source[self.target], _edges, **_kwds)
+
+
+class Step(Line):
+    """A step plotter for values at feature positions.
+
+    Parameters are the same as for :class:`Line`. The ``where`` argument
+    controls whether steps extend before, after, or midway between the
+    feature positions.
+    """
+
+    @property
+    def kw_default(self) -> dict[str, Any]:
+        """Default keyword arguments for plotting (read-only)."""
+        return {'color': self._color, 'where': 'pre'}
+
+    def __call__(
+            self,
+            marker: str | None = None,
+            where: Literal['pre', 'post', 'mid'] = 'pre',
+            **kwds) -> None:
+        """Perform the step plot operation.
+
+        Parameters
+        ----------
+        marker : str or None, optional
+            Marker style drawn at the feature/target positions.
+        where : {'pre', 'post', 'mid'}, optional
+            Placement of the steps, by default 'pre'.
+        **kwds:
+            Additional keyword arguments passed to ``Axes.step``.
+        """
+        alpha = COLOR.MARKER_ALPHA if marker is not None else None
+        _kwds = (
+            self.kw_default
+            | {'marker': marker, 'alpha': alpha, 'where': where}
+            | kwds)
+        self.ax.step(self.x, self.y, **_kwds)
 
 
 class Stem(Plotter):

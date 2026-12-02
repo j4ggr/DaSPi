@@ -54,6 +54,105 @@ class TestPlotterColorSync:
         assert line.color == default_color
 
 
+class TestStairs:
+
+    @pytest.fixture
+    def source(self) -> pd.DataFrame:
+        return pd.DataFrame({'value': [1.0, 3.0, 2.0]})
+
+    @pytest.fixture
+    def ax(self) -> Axes:
+        return plt.subplots(1, 1)[1]
+
+    def test_call_draws_stairs_with_edges(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        edges = [0, 1, 2, 4]
+        plotter = Stairs(
+            source=source, target='value', edges=edges, ax=ax)
+
+        plotter(color='firebrick')
+
+        patch = ax.patches[-1]
+        vertices = patch.get_path().vertices
+        assert np.allclose(np.unique(vertices[:, 0]), edges)
+        assert np.allclose(
+            np.unique(vertices[:, 1]), [0, 1, 2, 3])
+        assert to_hex(patch.get_edgecolor()) == to_hex('firebrick')
+
+    def test_call_supports_horizontal_orientation(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        edges = [-1, 0, 2, 3]
+        plotter = Stairs(
+            source=source,
+            target='value',
+            edges=edges,
+            target_on_y=False,
+            baseline=None,
+            ax=ax)
+
+        plotter()
+
+        assert np.allclose(
+            np.unique(ax.patches[-1].get_path().vertices[:, 1]), edges)
+        assert plotter.kw_default['orientation'] == 'horizontal'
+
+    def test_call_can_override_edges_and_fill(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        plotter = Stairs(source=source, target='value', ax=ax)
+
+        plotter(edges=[10, 11, 12, 13], fill=True)
+
+        patch = ax.patches[-1]
+        assert np.allclose(
+            np.unique(patch.get_path().vertices[:, 0]), [10, 11, 12, 13])
+        assert patch.get_fill()
+
+
+class TestStep:
+
+    @pytest.fixture
+    def source(self) -> pd.DataFrame:
+        return pd.DataFrame({
+            'x': [1.0, 2.0, 4.0],
+            'y': [2.0, 1.0, 3.0]})
+
+    @pytest.fixture
+    def ax(self) -> Axes:
+        return plt.subplots(1, 1)[1]
+
+    @pytest.mark.parametrize(
+        ('where', 'drawstyle'),
+        [('pre', 'steps-pre'), ('post', 'steps-post'), ('mid', 'steps-mid')])
+    def test_call_sets_positions_and_drawstyle(
+            self,
+            source: pd.DataFrame,
+            ax: Axes,
+            where: str,
+            drawstyle: str) -> None:
+        plotter = Step(source=source, target='y', feature='x', ax=ax)
+
+        plotter(where=where)
+
+        line = ax.lines[-1]
+        assert np.allclose(line.get_xdata(), source['x'])
+        assert np.allclose(line.get_ydata(), source['y'])
+        assert line.get_drawstyle() == drawstyle
+
+    def test_call_supports_target_on_x(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        plotter = Step(
+            source=source, target='y', feature='x',
+            target_on_y=False, ax=ax)
+
+        plotter(marker='o', color='navy')
+
+        line = ax.lines[-1]
+        assert np.allclose(line.get_xdata(), source['y'])
+        assert np.allclose(line.get_ydata(), source['x'])
+        assert line.get_marker() == 'o'
+        assert to_hex(line.get_color()) == to_hex('navy')
+
+
 class TestStripe:
     
     class ConcreteStripe(Stripe):
