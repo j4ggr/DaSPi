@@ -35,6 +35,7 @@ Continuous marks:
 - ``Probability`` — normal probability plot (Q-Q or P-P).
 - ``ParallelCoordinate`` — parallel coordinate plot for multivariate
   profiling.
+- ``Heatmap`` — annotated matrix and correlation heatmap.
 
 Distribution marks:
 
@@ -156,6 +157,7 @@ __all__ = [
     'GaussianKDE',
     'GaussianKDEContour',
     'GaussianKDEContourUnivariate',
+    'Heatmap',
     'HideSubplot',
     'Hist',
     'Jitter',
@@ -6096,6 +6098,266 @@ class GaussianKDE(DensityCurve):
             base=feature_data,
             n_points=self.n_points,
             margin=self.margin)
+
+
+class Heatmap(Plotter):
+    """Plot a numerical matrix as an annotated heatmap.
+
+    The source can either be a ready-to-plot matrix or raw data. Set
+    ``correlation=True`` to calculate pairwise correlations between its
+    numerical columns. The implementation deliberately uses Matplotlib
+    only, so it integrates with DaSPi's chart, style, and Axes workflow
+    without adding a seaborn dependency.
+
+    Parameters
+    ----------
+    source : pandas.DataFrame
+        Matrix to display, or raw data when ``correlation=True``.
+    target : str, optional
+        Target column accepted for compatibility with chart objects.
+    feature : str, optional
+        Feature column accepted for compatibility with chart objects.
+    correlation : bool, optional
+        Calculate the correlation matrix of all numerical columns before
+        plotting. Defaults to False.
+    method : {'pearson', 'spearman', 'kendall'}, optional
+        Correlation method passed to ``DataFrame.corr``.
+    min_periods : int, optional
+        Minimum observations required for each pairwise correlation.
+    annot : bool or str, optional
+        Write values into cells. A string is interpreted as the numeric
+        format specification. Defaults to True.
+    fmt : str, optional
+        Numeric format specification used when ``annot=True``.
+    mask : {'upper', 'lower', 'diagonal'} or array-like or None, optional
+        Cells to hide. Array values that are True or convert to True are
+        masked.
+    cmap : str or matplotlib.colors.Colormap, optional
+        Colormap used for the matrix. Defaults to ``'coolwarm'``.
+    cbar : bool, optional
+        Add a colorbar. Defaults to True.
+    vmin, vmax : float or None, optional
+        Limits for the color scale. Correlation heatmaps use -1 and 1
+        when these are omitted.
+    annot_kws : dict, optional
+        Additional keyword arguments passed to ``Axes.text``.
+    cbar_kws : dict, optional
+        Additional keyword arguments passed to ``Figure.colorbar``.
+    ax : matplotlib.axes.Axes or None, optional
+        Axes on which to draw.
+    **kwds :
+        Additional chart-compatible and Matplotlib arguments.
+
+    Examples
+    --------
+    Plot a prepared correlation matrix:
+
+    ```python
+    import daspi as dsp
+
+    df = dsp.load_dataset('iris')
+    dsp.Heatmap(source=df.corr(numeric_only=True), annot=True)()
+    ```
+
+    Calculate the matrix directly:
+
+    ```python
+    chart = dsp.SingleChart(
+        source=df,
+        target='length',
+        feature='width',
+    ).plot(dsp.Heatmap, correlation=True, mask='upper')
+    ```
+    """
+    __slots__ = (
+        'annot',
+        'annot_kws',
+        'cbar',
+        'cbar_kws',
+        'cmap',
+        'fmt',
+        'mask',
+        'matrix',
+        'vmax',
+        'vmin',)
+
+    annot: bool | str
+    """Whether and how values are annotated inside the cells."""
+    annot_kws: dict[str, Any]
+    """Keyword arguments for matrix annotations."""
+    cbar: bool
+    """Whether a colorbar is drawn."""
+    cbar_kws: dict[str, Any]
+    """Keyword arguments for the colorbar."""
+    fmt: str
+    """Format specification for annotated values."""
+    mask: str | ArrayLike | DataFrame | None
+    """Mask definition used to hide matrix cells."""
+    matrix: DataFrame
+    """Numerical matrix displayed by the heatmap."""
+
+    def __init__(
+            self,
+            source: DataFrame,
+            target: str = '',
+            feature: str = '',
+            correlation: bool = False,
+            method: Literal['pearson', 'spearman', 'kendall'] = 'pearson',
+            min_periods: int | None = None,
+            annot: bool | str = True,
+            fmt: str = '.2f',
+            mask: Literal['upper', 'lower', 'diagonal'] |
+                ArrayLike | DataFrame | None = None,
+            cmap: str | mcolors.Colormap = 'coolwarm',
+            cbar: bool = True,
+            vmin: float | None = None,
+            vmax: float | None = None,
+            annot_kws: dict[str, Any] | None = None,
+            cbar_kws: dict[str, Any] | None = None,
+            target_on_y: bool = True,
+            ax: Axes | None = None,
+            visible_spines: Literal['target', 'feature', 'none'] | None = None,
+            hide_axis: Literal['target', 'feature', 'both'] | None = None,
+            **kwds) -> None:
+        if not isinstance(source, DataFrame):
+            raise TypeError('Heatmap source must be a pandas DataFrame')
+
+        self.matrix = self.prepare_matrix(
+            source, correlation=correlation, method=method,
+            min_periods=min_periods)
+        self.annot = annot
+        self.fmt = annot if isinstance(annot, str) else fmt
+        self.mask = mask
+        self.cmap = cmap
+        self.cbar = cbar
+        self.vmin = -1.0 if correlation and vmin is None else vmin
+        self.vmax = 1.0 if correlation and vmax is None else vmax
+        self.annot_kws = {} if annot_kws is None else dict(annot_kws)
+        self.cbar_kws = {} if cbar_kws is None else dict(cbar_kws)
+
+        target_name = target or '__heatmap_target__'
+        feature_name = feature or '__heatmap_feature__'
+        plot_source = pd.DataFrame({
+            target_name: np.zeros(max(len(self.matrix), 1)),
+            feature_name: np.zeros(max(len(self.matrix), 1))})
+        super().__init__(
+            source=plot_source,
+            target=target_name,
+            feature=feature_name,
+            target_on_y=target_on_y,
+            ax=ax,
+            visible_spines=visible_spines,
+            hide_axis=hide_axis,
+            **kwds)
+        self.source = source.copy()
+        self.target = target
+        self.feature = feature
+
+    @staticmethod
+    def prepare_matrix(
+            source: DataFrame,
+            correlation: bool,
+            method: Literal['pearson', 'spearman', 'kendall'],
+            min_periods: int | None
+            ) -> DataFrame:
+        """Return the validated numerical matrix used for drawing."""
+        if correlation:
+            numerical = source.select_dtypes(include=np.number)
+            if numerical.shape[1] < 2:
+                raise ValueError(
+                    'A correlation heatmap needs at least two numerical '
+                    'columns')
+            if min_periods is None:
+                return numerical.corr(method=method, numeric_only=False)
+            return numerical.corr(
+                method=method, min_periods=min_periods, numeric_only=False)
+
+        try:
+            matrix = source.apply(pd.to_numeric)
+        except (TypeError, ValueError) as error:
+            raise TypeError(
+                'A heatmap source must contain numerical values; set '
+                'correlation=True to select numerical columns automatically'
+            ) from error
+        if matrix.empty:
+            raise ValueError('A heatmap source must not be empty')
+        return matrix
+
+    def get_mask(self) -> NDArray[np.bool_]:
+        """Resolve the configured mask into a boolean array."""
+        shape = self.matrix.shape
+        if self.mask is None:
+            return np.zeros(shape, dtype=bool)
+        if isinstance(self.mask, str):
+            if self.mask == 'upper':
+                return np.triu(np.ones(shape, dtype=bool), k=1)
+            if self.mask == 'lower':
+                return np.tril(np.ones(shape, dtype=bool), k=-1)
+            if self.mask == 'diagonal':
+                return np.eye(*shape, dtype=bool)
+            raise ValueError(
+                "mask must be 'upper', 'lower', 'diagonal', an array, "
+                f'or None, got {self.mask!r}')
+        if isinstance(self.mask, DataFrame):
+            mask = self.mask.reindex(
+                index=self.matrix.index, columns=self.matrix.columns
+            ).fillna(False)
+            values = mask.to_numpy()
+        else:
+            values = np.asarray(self.mask)
+        if values.shape != shape:
+            raise ValueError(
+                f'Mask shape {values.shape} does not match matrix shape '
+                f'{shape}')
+        return values.astype(bool)
+
+    @property
+    def kw_default(self) -> dict[str, Any]:
+        """Default keyword arguments passed to ``Axes.imshow``."""
+        return {
+            'cmap': self.cmap,
+            'interpolation': 'nearest',
+            'origin': 'upper',
+            'aspect': 'equal',
+            'vmin': self.vmin,
+            'vmax': self.vmax,
+        }
+
+    def __call__(self, **kwds) -> None:
+        """Draw the matrix, annotations, and optional colorbar."""
+        values = np.ma.masked_invalid(self.matrix.to_numpy(dtype=float))
+        values = np.ma.masked_where(self.get_mask(), values)
+        artist = self.ax.imshow(values, **(self.kw_default | kwds))
+
+        self.ax.set_xticks(np.arange(self.matrix.shape[1]))
+        self.ax.set_yticks(np.arange(self.matrix.shape[0]))
+        self.ax.set_xticklabels(self.matrix.columns)
+        self.ax.set_yticklabels(self.matrix.index)
+        self.ax.tick_params(
+            top=True, bottom=False, labeltop=True, labelbottom=False,
+            length=0)
+        self.ax.set_xlim(-0.5, self.matrix.shape[1] - 0.5)
+        self.ax.set_ylim(self.matrix.shape[0] - 0.5, -0.5)
+        self.ax.grid(False)
+
+        if self.annot:
+            threshold = 0.45
+            for row, column in zip(*np.where(~np.ma.getmaskarray(values))):
+                value = values[row, column]
+                background = artist.cmap(artist.norm(value))
+                brightness = np.dot(background[:3], (0.2126, 0.7152, 0.0722))
+                text_kws = {
+                    'ha': 'center',
+                    'va': 'center',
+                    'color': 'white' if brightness < threshold else 'black',
+                } | self.annot_kws
+                self.ax.text(
+                    float(column), float(row),
+                    format(float(value), self.fmt),
+                    fontdict=None,
+                    **text_kws)
+        if self.cbar:
+            self.fig.colorbar(artist, ax=self.ax, **self.cbar_kws)
 
 
 class GaussianKDEContour(Plotter):

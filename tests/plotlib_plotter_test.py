@@ -109,6 +109,70 @@ class TestStairs:
         assert patch.get_fill()
 
 
+class TestHeatmap:
+
+    @pytest.fixture
+    def source(self) -> pd.DataFrame:
+        return pd.DataFrame({
+            'a': [1.0, 2.0, 3.0, 4.0],
+            'b': [4.0, 3.0, 2.0, 1.0],
+            'label': list('wxyz'),
+        })
+
+    @pytest.fixture
+    def ax(self) -> Axes:
+        return plt.subplots(1, 1)[1]
+
+    def test_direct_matrix_draws_values_and_labels(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        matrix = source[['a', 'b']].corr()
+        plotter = Heatmap(source=matrix, ax=ax, cbar=False, annot=False)
+
+        plotter()
+
+        assert np.allclose(ax.images[-1].get_array(), matrix.to_numpy())
+        assert [text.get_text() for text in ax.get_xticklabels()] == ['a', 'b']
+        assert [text.get_text() for text in ax.get_yticklabels()] == ['a', 'b']
+
+    def test_correlation_selects_numerical_columns(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        plotter = Heatmap(
+            source=source, correlation=True, ax=ax, cbar=False)
+
+        assert list(plotter.matrix.columns) == ['a', 'b']
+        assert np.allclose(
+            plotter.matrix.to_numpy(),
+            source[['a', 'b']].corr().to_numpy())
+        assert plotter.vmin == -1.0
+        assert plotter.vmax == 1.0
+
+    def test_upper_mask_hides_cells_and_annotations(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        matrix = source[['a', 'b']].corr()
+        plotter = Heatmap(
+            source=matrix, mask='upper', ax=ax, cbar=False)
+
+        plotter()
+
+        image_data = np.ma.getmaskarray(ax.images[-1].get_array())
+        assert image_data.tolist() == [[False, True], [False, False]]
+        assert [text.get_text() for text in ax.texts] == [
+            '1.00', '-1.00', '1.00']
+
+    def test_adds_colorbar(self, source: pd.DataFrame, ax: Axes) -> None:
+        figure = ax.figure
+        initial_axes = len(figure.axes)
+
+        Heatmap(source=source[['a', 'b']].corr(), ax=ax)()
+
+        assert len(figure.axes) == initial_axes + 1
+
+    def test_rejects_non_numerical_matrix(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        with pytest.raises(TypeError, match='numerical'):
+            Heatmap(source=source, ax=ax)
+
+
 class TestStep:
 
     @pytest.fixture
