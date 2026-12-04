@@ -6134,7 +6134,8 @@ class Heatmap(Plotter):
         Cells to hide. Array values that are True or convert to True are
         masked.
     cmap : str or matplotlib.colors.Colormap, optional
-        Colormap used for the matrix. Defaults to ``'coolwarm'``.
+        Colormap used for the matrix. Defaults to ``'daspi_diverging'``,
+        DaSPi's balanced blue-to-red diverging palette.
     cbar : bool, optional
         Add a colorbar. Defaults to True.
     vmin, vmax : float or None, optional
@@ -6209,7 +6210,7 @@ class Heatmap(Plotter):
             fmt: str = '.2f',
             mask: Literal['upper', 'lower', 'diagonal'] |
                 ArrayLike | DataFrame | None = None,
-            cmap: str | mcolors.Colormap = 'coolwarm',
+            cmap: str | mcolors.Colormap = 'daspi_diverging',
             cbar: bool = True,
             vmin: float | None = None,
             vmax: float | None = None,

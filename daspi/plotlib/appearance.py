@@ -55,7 +55,7 @@ import matplotlib.pyplot as plt
 from matplotlib import colormaps
 from matplotlib.axes import Axes
 from matplotlib.axis import Axis
-from matplotlib.colors import Colormap, ListedColormap
+from matplotlib.colors import Colormap, LinearSegmentedColormap, ListedColormap
 
 __all__ = [
     'cmap_from_lut',
@@ -1953,6 +1953,14 @@ _crest_lut: list[list[float]] = [
     [0.17363177, 0.19076859, 0.44549087]
 ]
 
+_diverging_stops = (
+    (0.0, (0.2471557625, 0.4991870816, 0.5765599057)),
+    (127 / 256, (0.9352982826, 0.9452559478, 0.9498572328)),
+    (0.5, (0.95, 0.95, 0.95)),
+    (129 / 256, (0.9500922790, 0.9417865856, 0.9407361354)),
+    (1.0, (0.7634747047, 0.3348456556, 0.2258922955)),
+)
+
 def register_colormap(cmap: Colormap) -> None:
     """Register a colormap if it is not already registered.
 
@@ -1996,3 +2004,8 @@ for name, lut in _luts.items():
     for reverse in (False, True):
         cmap = cmap_from_lut(name, lut, reverse)
         register_colormap(cmap)
+
+_diverging_cmap = LinearSegmentedColormap.from_list(
+    'daspi_diverging', _diverging_stops)
+register_colormap(_diverging_cmap)
+register_colormap(_diverging_cmap.reversed())

@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
+from matplotlib import colormaps
 from matplotlib.colors import to_hex
 from matplotlib.container import BarContainer
 from matplotlib.lines import Line2D
@@ -133,6 +134,33 @@ class TestHeatmap:
         assert np.allclose(ax.images[-1].get_array(), matrix.to_numpy())
         assert [text.get_text() for text in ax.get_xticklabels()] == ['a', 'b']
         assert [text.get_text() for text in ax.get_yticklabels()] == ['a', 'b']
+
+    def test_default_uses_daspi_diverging_colormap(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        plotter = Heatmap(
+            source=source[['a', 'b']].corr(),
+            ax=ax,
+            cbar=False,
+            annot=False)
+
+        plotter()
+
+        assert plotter.cmap == 'daspi_diverging'
+        assert ax.images[-1].cmap.name == 'daspi_diverging'
+        assert 'daspi_diverging_r' in colormaps
+
+    def test_allows_colormap_override(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        plotter = Heatmap(
+            source=source[['a', 'b']].corr(),
+            cmap='viridis',
+            ax=ax,
+            cbar=False,
+            annot=False)
+
+        plotter()
+
+        assert ax.images[-1].cmap.name == 'viridis'
 
     def test_correlation_selects_numerical_columns(
             self, source: pd.DataFrame, ax: Axes) -> None:
