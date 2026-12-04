@@ -16,6 +16,16 @@ __Types of changes__:
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-04
+
+### Added
+
+- **Plotlib**: New `Heatmap` plotter displays numerical matrices or correlation matrices with configurable annotations, masks, color limits and colorbars. Correlation heatmaps select numerical columns automatically and support `pearson`, `spearman` and `kendall` methods.
+
+### Changed
+
+- **Plotlib**: `Heatmap` now defaults to the new balanced blue-to-red `daspi_diverging` colormap, matching seaborn's `diverging_palette(220, 20)` without adding a seaborn dependency. The reversed variant is also registered as `daspi_diverging_r`, and both can be selected by name throughout Matplotlib.
+
 ## [2.10.0] - 2026-12-02
 
 ### Added
