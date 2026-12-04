@@ -1747,10 +1747,11 @@ class LoessLine(Plotter):
     ```
     """
     __slots__ = (
+        '_raw',
         'model',
         'show_fit_ci',
         'show_scatter',
-        '_raw')
+    )
     
     model: Loess | Lowess
     """The fitted results of the linear regression model."""
