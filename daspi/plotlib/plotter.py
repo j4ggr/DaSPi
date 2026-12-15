@@ -1644,43 +1644,32 @@ class LoessLine(Plotter):
         observations as a scatter alongside the lowess line,
         by default False.
     show_fit_ci : bool, optional
-        Flag indicating whether to show the confidence interval for
-        the lowess line as filled area, by default False.
+        Flag indicating whether to show approximate uncertainty bands
+        for the fitted line as a filled area, by default False.
     confidence_level: float, optional
-        Calculate confidence bands for the lowess line at this level 
-        (0 to 1). Defaults to 0.95.
-    fraction : float | None, optional
-        The fraction of the data used for each local regression. A good 
-        value to start with is 2/3 (default value of statsmodels). 
-        Reduce the value to avoid underfitting. A value below 0.2 
-        usually leads to overfitting, except for gaussian weights. 
-        Defaults to 0.2 because of default gaussian kernel.
-    order : Literal[0, 1, 2, 3], optional
-        The order of the local regression to be fitted. This determines 
-        the degree of the polynomial used in the local regression:
-
-        0: No smoothing (interpolation)
-        1: Linear regression
-        2: Quadratic regression
-        3: Cubic regression Default is 3.
+        Confidence level used for approximate uncertainty bands (0 to
+        1). Defaults to 0.95.
+    fraction : float, optional
+        Minimum fraction of nearest observations used for each local
+        regression. Must be in (0, 1]. Defaults to 0.6.
+    order : Literal[0, 1, 2, 3] | None, optional
+        Polynomial order for LOESS (default 2). LOWESS is always local
+        linear and accepts only order 1; when omitted, it uses order 1.
 
     kernel : Literal['tricube', 'gaussian', 'epanechnikov'], optional
-        The kernel function used to calculate the weights. Available kernels are:
-        'tricube': Tricube kernel function
-        'gaussian': Gaussian kernel function
-        'epanechnikov': Epanechnikov kernel function.
-        Default is 'gaussian', because it will not run in a Singular
-        Matrix Error.
+        Kernel for feature-distance weights. Defaults to 'tricube'.
     n_points : int, optional
         Number of points the smoothed line and its sequence 
         should have, by default LOWESS_SEQUENCE_LEN 
         (defined in constants.py).
     kind : Literal['LOESS', 'LOWESS'], optional
-        The type of lowess line to be plotted. Available options are:
-        'LOESS': Lowess line using the LOESS algorithm
-        'LOWESS': Lowess line using the LOWESS algorithm
-        Default is 'LOESS' because it needs less computational
-        power.
+        Smoothing method. LOESS is configurable local-polynomial
+        regression without robust residual weights; LOWESS is robust
+        local-linear regression with iterative bisquare reweighting.
+        The terminology varies across references. Defaults to 'LOESS'.
+    iterations : int, optional
+        LOWESS residual-reweighting iterations. Ignored for LOESS.
+        Defaults to 3.
     ax : matplotlib.axes.Axes | None, optional
         The axes object for the plot. If None, the current axes is 
         fetched using `plt.gca()`. If no axes are available, a new one 
@@ -1780,11 +1769,12 @@ class LoessLine(Plotter):
             show_scatter: bool = False,
             show_fit_ci: bool = False,
             confidence_level: float = 0.95,
-            fraction: float = 0.2,
-            order: Literal[0, 1, 2, 3] = 3,
-            kernel: Literal['tricube', 'gaussian', 'epanechnikov'] = 'gaussian',
+            fraction: float = 0.6,
+            order: Literal[0, 1, 2, 3] | None = None,
+            kernel: Literal['tricube', 'gaussian', 'epanechnikov'] = 'tricube',
             n_points: int = DEFAULT.LOWESS_SEQUENCE_LEN,
             kind: Literal['LOESS', 'LOWESS'] = 'LOESS',
+            iterations: int = 3,
             ax: Axes | None = None,
             visible_spines: Literal['target', 'feature', 'none'] | None = None,
             hide_axis: Literal['target', 'feature', 'both'] | None = None,
@@ -1794,9 +1784,24 @@ class LoessLine(Plotter):
         source = source[[target, feature]].copy()
         self._raw = source.rename(
             columns={target: PLOTTER.RAW_TARGET, feature: PLOTTER.RAW_FEATURE})
-        Model_ = Loess if kind.upper() == 'LOESS' else Lowess
-        self.model = Model_(source=source, target=target, feature=feature)
-        self.model.fit(fraction=fraction, order=order, kernel=kernel)
+        kind_normalized = kind.upper()
+        if kind_normalized not in ('LOESS', 'LOWESS'):
+            raise ValueError(
+                f'kind must be "LOESS" or "LOWESS", got {kind!r}.')
+        Model_ = Loess if kind_normalized == 'LOESS' else Lowess
+        model_order = order if order is not None else (
+            2 if kind_normalized == 'LOESS' else 1)
+        if kind_normalized == 'LOWESS' and model_order != 1:
+            raise ValueError('LOWESS uses local linear fits; order must be 1.')
+        model = Model_(
+            source=source, target=target, feature=feature, fit_at_init=False)
+        if isinstance(model, Lowess):
+            model.fit(
+                fraction=fraction, order=model_order, kernel=kernel,
+                iterations=iterations)
+        else:
+            model.fit(fraction=fraction, order=model_order, kernel=kernel)
+        self.model = model
         sequence, prediction, lower, upper = self.model.fitted_line(
             confidence_level=confidence_level,
             n_points=n_points)

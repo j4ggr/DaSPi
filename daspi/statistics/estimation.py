@@ -43,10 +43,10 @@ Standalone functions
 
 Smoothing
 ---------
-- `Loess` – locally weighted polynomial regression (LOESS) for
-  univariate data.
-- `Lowess` – locally weighted scatterplot smoothing (LOWESS) using
-  the statsmodels implementation.
+- `Loess` – adaptive-neighborhood local polynomial regression without
+  residual-based robust reweighting.
+- `Lowess` – adaptive-neighborhood local linear regression with
+  iterative residual-based robust reweighting.
 
 Measurement uncertainty
 -----------------------
@@ -3517,14 +3517,14 @@ class TukeyBiweightKernel(Kernel):
 
 
 class Loess:
-    """Smooth the data using Locally Estimated Scatterplot Smoothing 
-    (LOESS).
+    """Smooth data with adaptive-neighborhood local polynomial regression.
     
-    LOESS is not necessarily suitable for all regression models due to 
-    its non-parametric approach and high computational intensity. 
-    Nonetheless, it serves as an effective method for modeling the 
-    relationship between two variables that do not adhere to a 
-    predefined distribution and exhibit a non-linear relationship.
+    For each feature value, a polynomial is fitted by weighted least
+    squares to its nearest neighbors. The default local polynomial is
+    quadratic. This class does not apply residual-based robustness
+    weights. DaSPi uses LOESS for this general local-polynomial method
+    and LOWESS for the robust local-linear method; terminology varies
+    between references.
 
     Parameters
     ----------
@@ -3539,8 +3539,9 @@ class Loess:
     fit_at_init : bool, optional
         Whether to fit the model at initialization, by default True
     **kwds
-        Keyword arguments for the `fit` method. Is only taken into 
-        account if `fit_at_init` is True.
+        Keyword arguments for the `fit` method, including fraction,
+        polynomial order, and spatial kernel. Used only when
+        `fit_at_init` is True.
     
     Examples
     --------
@@ -3575,6 +3576,7 @@ class Loess:
     [3] Btyner (2006), Local Regression [Wikipedia](https://en.wikipedia.org/w/index.php?title=Local_regression&oldid=1261263154)
     """
     __slots__ = (
+        '_robustness_weights',
         'feature',
         'fraction',
         'kernel',
@@ -3594,15 +3596,17 @@ class Loess:
     smoothed: Series
     """Smoothed target data as a pandas Series."""
     std_errors: Series
-    """Standard errors of the smoothed target data as a pandas Series."""
+    """Approximate standard errors of the smoothed target data."""
+    _robustness_weights: NDArray | None
+    """Optional residual-based robustness weights, used by Lowess."""
     fraction: float
-    """The fraction of data points used in each local regression."""
+    """The minimum fraction of nearest observations used for each fit."""
     kernel: Kernel
     """The kernel for weights function used in the LOESS smoothing."""
     order: Literal[0, 1, 2, 3]
     """The order of local regression:
 
-    - 0: No smoothing (interpolation)
+    - 0: Local constant (weighted-average) fit
     - 1: Linear regression
     - 2: Quadratic regression
     - 3: Cubic regression
@@ -3633,6 +3637,7 @@ class Loess:
         self.source = source
         self.target = target
         self.feature = feature
+        self._robustness_weights = None
         if fit_at_init:
             self.fit(**kwds)
     
@@ -3678,13 +3683,34 @@ class Loess:
             'epanechnikov': EpanechnikovKernel}
         return kernels
     
-    def bandwidth(self, fraction: float) -> float:
-        """Get the bandwidth parameter that determines the locality of 
-        the smoothing. It controls how far from the target point the 
-        weights will be considered. A larger bandwidth results in 
-        smoother fits, while a smaller bandwidth allows for more local 
-        variation to be captured in the fitted curve."""
-        return fraction * (self.x.max() - self.x.min())
+    def bandwidth(self, fraction: float, x_i: float | None = None) -> float:
+        """Return the distance from ``x_i`` to its nearest-neighbor span."""
+        if not 0 < fraction <= 1:
+            raise ValueError(
+                f'fraction must be in (0, 1], got {fraction}.')
+        if x_i is None:
+            x_i = float(self.x.median())
+        n_neighbors = max(
+            self.order + 3,
+            int(np.floor(fraction * self.n_samples)))
+        if n_neighbors > self.n_samples:
+            raise ValueError(
+                f'At least {self.order + 3} samples are required for '
+                f'polynomial order {self.order}.')
+
+        distances = np.abs(self.x.to_numpy(dtype=float) - x_i)
+        bandwidth = float(np.partition(distances, n_neighbors - 1)[
+            n_neighbors - 1])
+        if bandwidth == 0:
+            positive_distances = distances[distances > 0]
+            if positive_distances.size:
+                bandwidth = float(positive_distances.min())
+            elif self.order == 0:
+                return 1.0
+            else:
+                raise ValueError(
+                    'Local polynomial fitting requires varying feature values.')
+        return float(np.nextafter(bandwidth, np.inf))
     
     def _check_fitted_(self, method_name: str) -> None:
         """Check if the model has been fitted.
@@ -3720,81 +3746,96 @@ class Loess:
             } | kwds
         return interp1d(**_kwds)
 
+    def _local_weights_(self, x_i: float) -> NDArray:
+        bandwidth = self.bandwidth(self.fraction, x_i)
+        self.kernel.bandwidth = bandwidth
+        distances = np.abs(self.x.to_numpy(dtype=float) - x_i)
+        weights = self.kernel.weights(x_i, self.x).astype(float)
+        weights[distances > bandwidth] = 0
+        if self._robustness_weights is not None:
+            weights *= self._robustness_weights
+        max_weight = weights.max()
+        if max_weight > 0:
+            weights /= max_weight
+        return weights
+
     def _wls_(
             self,
-            W: NDArray
-            ) -> tuple[NDArray, NDArray, NDArray, NDArray]:
-        X = np.vstack([self.x**i for i in range(self.order + 1)]).T
-        XtW = X.T @ W           # (n_beta x n) @ (n x n) = (n_beta x n)
-        XtWX = XtW @ X          # (n_beta x n) @ (n x n_beta) = (n_beta x n_beta)
-        XtWy = XtW @ self.y     # (n_beta x n) @ (n x 1) = (n_beta x 1)
-        try:
-            XtWX_inv = np.linalg.inv(XtWX)
-            beta = XtWX_inv @ (XtWy) # (n_beta x n_beta) @ (n_beta x 1) = (n_beta x 1)
-        except LinAlgError:
+            x_i: float,
+            weights: NDArray
+            ) -> tuple[NDArray, NDArray, NDArray]:
+        bandwidth = self.bandwidth(self.fraction, x_i)
+        x = self.x.to_numpy(dtype=float)
+        X = np.column_stack([
+            ((x - x_i) / bandwidth)**i
+            for i in range(self.order + 1)])
+        sqrt_weights = np.sqrt(weights)
+        weighted_X = X * sqrt_weights[:, None]
+        weighted_y = self.y.to_numpy(dtype=float) * sqrt_weights
+        beta, _, rank, _ = np.linalg.lstsq(
+            weighted_X, weighted_y, rcond=None)
+        if rank < self.order + 1:
             raise LinAlgError(
-                'Matrix is singular or close to singular, cannot compute '
-                'inverse. To avoid this error, try increasing the fraction or '
-                'changing the kernel to Gaussian. For more information, see '
-                'the Notes section in the Fit method docstring.')
-        return beta, X, XtW, XtWX_inv
+                'The local weighted design matrix is rank deficient. '
+                'Increase fraction or reduce the polynomial order.')
+
+        XtWX = X.T @ (weights[:, None] * X)
+        XtWX_inv = np.linalg.inv(XtWX)
+        return beta, X, XtWX_inv
 
     def _smoothed_value_(self, row: Series) -> float:
         """Get the smoothed value of the target variable at a given
         feature value."""
         index = int(row.name) # type: ignore
-        x_i = row[self.feature]
-        weights = self.kernel.weights(x_i, self.x)
-        W = np.diag(weights)
-        beta, X, XtW, XtWX_inv = self._wls_(W)
+        x_i = float(row[self.feature])
+        weights = self._local_weights_(x_i)
+        beta, X, XtWX_inv = self._wls_(x_i, weights)
         fitted_values = X @ beta
-        eta = (self.y - fitted_values).to_numpy()
+        residuals = self.y.to_numpy(dtype=float) - fitted_values
         self.std_errors[index] = self._calculate_standard_error_(
-            index, eta, X, W, XtW, XtWX_inv)
-        return fitted_values[index]
+            residuals, weights, XtWX_inv)
+        return float(beta[0])
 
     def _calculate_standard_error_(
             self,
-            index: int,
-            eta: NDArray,
-            X: NDArray,
-            W: NDArray,
-            XtW: NDArray,
-            XtWX_inv: NDArray,) -> float:
-        """Calculate the standard error for the fitted value at a given 
-        index. First calculate leverage for current point, then
-        calculate standard error incorporating leverage"""
-        H = X @ XtWX_inv @ XtW # (n_beta x n) @ (n_beta x n_beta) @ (n_beta x n) = (n x n)
-        leverage = H[index, index]
-        sigma2 = np.sum(W @ eta**2) / (np.trace(W) - (self.order + 1))
-        return np.sqrt(sigma2 * leverage)
+            residuals: NDArray,
+            weights: NDArray,
+            XtWX_inv: NDArray) -> float:
+        """Estimate local prediction error from the weighted residuals."""
+        degrees_of_freedom = weights.sum() - (self.order + 1)
+        if degrees_of_freedom <= 0:
+            return float('nan')
+        sigma2 = np.sum(weights * residuals**2) / degrees_of_freedom
+        return float(np.sqrt(sigma2 * XtWX_inv[0, 0]))
+
+    def _fit_once_(self, robustness_weights: NDArray | None = None) -> None:
+        self._robustness_weights = robustness_weights
+        self.std_errors = pd.Series(np.zeros(self.n_samples))
+        self.smoothed = self.source.apply(self._smoothed_value_, axis=1)
     
     def fit(
             self,
             fraction: float = 0.6,
-            order: Literal[0, 1, 2, 3] = 3,
+            order: Literal[0, 1, 2, 3] = 2,
             kernel: Literal['tricube', 'gaussian', 'epanechnikov'] = 'tricube'
             ) -> Self:
-        """Fits the model using the `statsmodels.nonparametric.lowess` 
-        method.
+        """Fit local polynomial regressions at each observed feature value.
 
         Parameters
         ----------
         fraction : float, optional
-            The fraction of the data used for each local regression. A 
-            good value to start with is > 1/2 (default value of 
-            statsmodels is 2/3). Reduce the value to avoid underfitting. 
-            A value below 0.2 usually leads to overfitting exept for 
-            gaussian weights. Default is 0.6
+            Fraction of observations defining each nearest-neighbor
+            span. Must be in (0, 1]. The fit uses at least
+            ``order + 3`` observations. Default is 0.6.
         order : Literal[0, 1, 2, 3], optional
             The order of the local regression to be fitted. 
             This determines the degree of the polynomial used in the 
             local regression:
-            - 0: No smoothing (interpolation)
+            - 0: Local constant (weighted-average) fit
             - 1: Linear regression
             - 2: Quadratic regression
             - 3: Cubic regression
-            Default is 3.
+            Default is 2 (quadratic).
         kernel : Literal['tricube', 'gaussian', 'epanechnikov'], optional
             The kernel function used to calculate the weights. 
             Available kernels are:
@@ -3805,37 +3846,34 @@ class Loess:
 
         Returns
         -------
-        Lowess:
-            The instance of the Lowess with the fitted values.
+        Loess:
+            This instance with the fitted values.
         
         Notes
         -----
-        If using this method it's possible to run in a LinAlgError.
-        This error usually happens in two main scenarios:
-
-        1. Singular Matrix: 
-            When the input data creates a singular matrix 
-            (determinant = 0). This often occurs when:
-            - You have perfectly correlated features
-            - You have duplicate data points
-            - There's not enough variation in your data
-
-        2. Ill-Conditioned Matrix:
-            When the matrix is nearly singular. Common causes:
-            - Features with very different scales
-            - Multicollinearity between features
+        The feature is centered and scaled within each neighborhood to
+        reduce numerical conditioning problems. Duplicate feature
+        values are supported when the local design still has full rank.
         """
-        assert kernel in self.available_kernels, (
-            f'The specified kernel "{kernel}" is not recognized. '
-            f'Available are: {", ".join(self.available_kernels.keys())}.')
-        assert order in (0, 1, 2, 3), (
-            f'Local regression order must be 1, 2, 3 or 4, not {order}.')
-        
+        if kernel not in self.available_kernels:
+            raise ValueError(
+                f'The specified kernel "{kernel}" is not recognized. '
+                f'Available are: {", ".join(self.available_kernels.keys())}.')
+        if not 0 < fraction <= 1:
+            raise ValueError(
+                f'fraction must be in (0, 1], got {fraction}.')
+        if order not in (0, 1, 2, 3):
+            raise ValueError(
+                f'Local regression order must be 0, 1, 2, or 3, got {order}.')
+        if self.n_samples < order + 3:
+            raise ValueError(
+                f'At least {order + 3} samples are required for '
+                f'polynomial order {order}.')
         self.order = order
+        self.fraction = fraction
         Kernel_ = self.available_kernels[kernel]
-        self.kernel = Kernel_(self.bandwidth(fraction))
-        self.std_errors = pd.Series(np.zeros(self.n_samples))
-        self.smoothed  = self.source.apply(self._smoothed_value_, axis=1)
+        self.kernel = Kernel_(1.0)
+        self._fit_once_()
         return self
     
     def predict(
@@ -3944,15 +3982,13 @@ class Loess:
 
 
 class Lowess(Loess):
-    """Smooth the data using Locally Weighted Scatterplot Smoothing (LOWESS).
+    """Robustly smooth data using local linear regressions (LOWESS).
     
-    LOWESS is a non-parametric regression method that combines multiple 
-    regression models in a k-nearest-neighbor-based meta-model. It is 
-    particularly useful for fitting a smooth curve to data that may 
-    exhibit non-linear relationships. The robustness weights are used to 
-    reduce the influence of outliers in the data. They are calculated 
-    based on the residuals from the previous iteration of the smoothing 
-    process.
+    Each local linear regression uses tricube (or another selected
+    kernel) distance weights. Iterative Tukey-bisquare residual weights
+    are multiplied by those distance weights to reduce outlier influence.
+    In this package, :class:`Loess` instead denotes configurable local
+    polynomial regression without robust residual reweighting.
     
     Parameters
     ----------
@@ -3988,41 +4024,47 @@ class Lowess(Loess):
     __slots__ = ('robustness_kernel', )
     
     robustness_kernel: TukeyBiweightKernel
-    """The kernel function used to assign weights for adjusting the 
-    LOESS fitted values, providing robustness against outliers."""
+    """Tukey-bisquare kernel used for residual-based robustness weights."""
 
     def fit(
             self,
             fraction: float = 0.6,
-            order: Literal[0, 1, 2, 3] = 3,
-            kernel: Literal['tricube', 'gaussian', 'epanechnikov'] = 'tricube'
+            order: Literal[0, 1, 2, 3] = 1,
+            kernel: Literal['tricube', 'gaussian', 'epanechnikov'] = 'tricube',
+            iterations: int = 3
             ) -> Self:
-        self.robustness_kernel = TukeyBiweightKernel(self.bandwidth(fraction))
-        return super().fit(fraction=fraction, kernel=kernel, order=order)
+        """Fit a robust local-linear smooth.
 
-    def _smoothed_value_(self, row: Series) -> float:
-        """Get the smoothed value of the target variable at a given
-        feature value, applying robustness to reduce the influence of outliers."""
-        index = int(row.name)  # type: ignore
-        x_i = row[self.feature]
-        weights = self.kernel.weights(x_i, self.x)
-        W = np.diag(weights)
-        # First pass to get initial fitted values
-        beta, X, XtW, XtWX_inv = self._wls_(W)
-        _fitted_values = X @ beta
+        Parameters
+        ----------
+        fraction : float, optional
+            Fraction of observations defining each nearest-neighbor span.
+            Must be in (0, 1]. Default is 0.6.
+        order : Literal[0, 1, 2, 3], optional
+            Accepted for compatibility with :meth:`Loess.fit`; LOWESS is
+            always local linear, so this value must be 1.
+        kernel : Literal['tricube', 'gaussian', 'epanechnikov'], optional
+            Kernel for feature-distance weights. Default is 'tricube'.
+        iterations : int, optional
+            Number of residual-based robustness reweighting passes.
+            Default is 3; 0 performs the initial local-linear fit only.
+        """
+        if not isinstance(iterations, int) or isinstance(iterations, bool):
+            raise TypeError('iterations must be an integer.')
+        if iterations < 0:
+            raise ValueError('iterations must be non-negative.')
+        if order != 1:
+            raise ValueError('LOWESS uses local linear fits; order must be 1.')
+        self.robustness_kernel = TukeyBiweightKernel(1.0)
+        super().fit(fraction=fraction, kernel=kernel, order=1)
 
-        # Update the robustness kernel weights based on the residuals
-        # Then perform local weighted regression again with robust weights
-        _eta = (self.y - _fitted_values).to_numpy()
-        y_hat_i = _fitted_values[index]
-        robust_weights = self.robustness_kernel.weights(y_hat_i, _eta)
-        Wr = np.diag(robust_weights)
-        beta_robust, X, _XtWr, _XtWrX_inv = self._wls_(Wr)
-        
-        # Calculate the smoothed value using robust fitted values
-        fitted_values = X @ beta_robust
-        eta = (self.y - fitted_values).to_numpy()
-        self.std_errors[index] = self._calculate_standard_error_(
-            index, eta, X, W, XtW, XtWX_inv)
-        
-        return fitted_values[index]
+        for _ in range(iterations):
+            residuals = self.residuals.to_numpy(dtype=float)
+            scale = 6 * np.median(np.abs(residuals))
+            if scale == 0:
+                break
+            self.robustness_kernel = TukeyBiweightKernel(scale)
+            robustness_weights = 2 * self.robustness_kernel.weights(
+                0, residuals)
+            self._fit_once_(robustness_weights)
+        return self

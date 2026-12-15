@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import scipy.stats as stats
+from statsmodels.nonparametric.smoothers_lowess import lowess as statsmodels_lowess
 from pandas.core.frame import DataFrame
 from pytest import approx
 
@@ -428,7 +429,7 @@ class TestLoess:
 
     def test_invalid_kernel(self) -> None:
         loess = Loess(pd.DataFrame({'x': [1], 'y': [1]}), 'y', 'x', fit_at_init=False)
-        with pytest.raises(AssertionError):
+        with pytest.raises(ValueError):
             loess.fit(fraction=0.3, kernel='invalid_kernel') # type: ignore
 
     def test_predict_before_fit(self, sample_data: DataFrame) -> None:
@@ -442,6 +443,48 @@ class TestLoess:
         residuals = loess.residuals
         assert len(residuals) == len(sample_data)
         assert isinstance(residuals, pd.Series)
+
+    def test_fraction_uses_nearest_neighbor_span(self) -> None:
+        x = np.array([0, 1, 2, 4, 7, 11, 16, 22], dtype=float)
+        data = pd.DataFrame({'x': x, 'y': x**2})
+        loess = Loess(data, 'y', 'x', fit_at_init=False)
+        loess.fit(fraction=0.25, order=1)
+
+        width = loess.bandwidth(0.25, x_i=7)
+        distances = np.abs(x - 7)
+        assert np.count_nonzero(distances <= width) >= 4
+        assert width == pytest.approx(5)
+
+    def test_centered_quadratic_fit_handles_large_feature_values(self) -> None:
+        x = 1e9 + np.linspace(0, 10, 30)
+        scaled_x = x - 1e9
+        y = 2 + 3 * scaled_x + 0.5 * scaled_x**2
+        loess = Loess(pd.DataFrame({'x': x, 'y': y}), 'y', 'x')
+        expected = 2 + 3 * scaled_x + 0.5 * scaled_x**2
+
+        assert np.allclose(loess.smoothed, expected, atol=1e-8)
+
+
+class TestLowess:
+    def test_matches_statsmodels_robust_lowess_reference(self) -> None:
+        x = np.arange(30, dtype=float)
+        y = np.sin(x / 5)
+        y[15] += 20
+        data = pd.DataFrame({'x': x, 'y': y})
+
+        lowess = Lowess(data, 'y', 'x', fit_at_init=False)
+        lowess.fit(fraction=0.4, iterations=3)
+        expected = statsmodels_lowess(y, x, frac=0.4, it=3, return_sorted=False)
+
+        assert np.allclose(lowess.smoothed, expected, atol=1e-8)
+        assert lowess.order == 1
+
+    def test_requires_local_linear_order(self) -> None:
+        data = pd.DataFrame({'x': np.arange(6), 'y': np.arange(6)})
+        lowess = Lowess(data, 'y', 'x', fit_at_init=False)
+
+        with pytest.raises(ValueError, match='order must be 1'):
+            lowess.fit(order=2)
 
 
 class TestProcessEstimator:

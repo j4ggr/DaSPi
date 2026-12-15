@@ -26,6 +26,7 @@ from daspi import CATEGORY
 from daspi import PLOTTER
 from daspi import STR
 from daspi.plotlib.plotter import *
+from daspi.statistics.estimation import Lowess
 
 
 class TestPlotterColorSync:
@@ -986,6 +987,21 @@ class TestLoessLine:
         loess()
         assert len(ax.collections) == 0
 
+    def test_lowess_kind_uses_robust_local_linear_model(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        line = LoessLine(
+            source=source, target='y', feature='x', kind='LOWESS',
+            iterations=1, ax=ax)
+
+        assert isinstance(line.model, Lowess)
+        assert line.model.order == 1
+
+    def test_invalid_kind_is_rejected(
+            self, source: pd.DataFrame, ax: Axes) -> None:
+        with pytest.raises(ValueError, match='kind must be'):
+            LoessLine(
+                source=source, target='y', feature='x',
+                kind='invalid', ax=ax) # type: ignore
 
 class TestPareto:
 
