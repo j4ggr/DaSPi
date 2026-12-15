@@ -725,6 +725,24 @@ class TestGageStudyModel:
         # Test df_u, df_ums, df_ump
         assert isinstance(gage_single.uncertainties(), pd.DataFrame)
 
+    def test_bias_uses_largest_absolute_reference_bias(self) -> None:
+        source = pd.DataFrame({
+            'measurement': [9.00, 9.02, 8.98, 18.48, 18.50, 18.52],
+            'reference': [10.0, 10.0, 10.0, 20.0, 20.0, 20.0],
+        })
+        gage = GageStudyModel(
+            source=source,
+            target='measurement',
+            reference='reference',
+            tolerance=1.0,
+            resolution=0.01,
+            u_cal=0.001)
+
+        assert [ref_gage.bias for ref_gage in gage.ref_gages] == approx(
+            [-1.0, -1.5])
+        assert gage.bias == approx(-1.5)
+        assert gage.u_bi.error_limit == approx(1.5)
+
 
 class TestGageRnRModel:
     df_thick = load_dataset('grnr_layer_thickness')
@@ -780,6 +798,93 @@ class TestGageRnRModel:
             gage=gage,
             u_av='operator')
         return model
+
+    @pytest.fixture
+    def rnr_multifactor_model(self) -> GageRnRModel:
+        gage_source = pd.DataFrame({
+            'measurement': [0.0, 0.01, -0.01, 0.02],
+            'reference': [0.0] * 4,
+        })
+        gage = GageStudyModel(
+            source=gage_source,
+            target='measurement',
+            reference='reference',
+            tolerance=100.0,
+            resolution=0.01,
+            u_cal=0.001)
+        rows = [
+            (
+                part,
+                operator,
+                temperature,
+                4 * part + operator + temperature
+                + 3 * operator * temperature + 0.05 * replication)
+            for part in (-1, 1)
+            for operator in (-1, 1)
+            for temperature in (-1, 1)
+            for replication in (-1, 0, 1)]
+        source = pd.DataFrame(
+            rows, columns=['part', 'operator', 'temperature', 'result'])
+        return GageRnRModel(
+            source=source,
+            target='result',
+            part='part',
+            gage=gage,
+            u_av='operator',
+            u_stab='temperature')
+
+    def test_rnr_multifactor_uses_interaction_specific_ems(
+            self, rnr_multifactor_model: GageRnRModel) -> None:
+        model = rnr_multifactor_model
+        rnr = model.rnr(evaluate_ia=True)
+        anova = model.anova()
+
+        ms_error = anova['MS'][ANOVA.RESIDUAL]
+        ms_part = anova['MS']['part']
+        part_interaction_adjustment = sum(
+            anova['MS'][interaction] - ms_error
+            for interaction in model.interactions
+            if 'part' in interaction.split(ANOVA.SEP))
+        expected_part = (
+            ms_part - ms_error - part_interaction_adjustment) / 12
+        expected_interactions = []
+        for interaction in model.interactions:
+            factors = interaction.split(ANOVA.SEP)
+            interaction_codes = {model.u_map[f] for f in factors}
+            outside_levels = [
+                level for factor, level in model.n_levels.items()
+                if factor not in interaction_codes and factor != ANOVA.EV]
+            divisor = model.n_levels[ANOVA.EV] * np.prod(outside_levels)
+            expected_interactions.append(max(
+                0,
+                (anova['MS'][interaction] - ms_error) / divisor))
+
+        assert rnr['MS'][ANOVA.PV] == approx(expected_part)
+        assert rnr['MS'][ANOVA.IA] == approx(sum(expected_interactions))
+
+    def test_rnr_repeated_calls_restore_interactions_and_refresh_uncertainty(
+            self, rnr_multifactor_model: GageRnRModel) -> None:
+        model = rnr_multifactor_model
+        interactions = model.interactions.copy()
+        expected = model.rnr(evaluate_ia=True)
+
+        model.rnr(evaluate_ia=False)
+        assert model.interactions == []
+        assert model.u_ia.standard == 0
+        model.rnr(evaluate_ia=True)
+
+        assert model.interactions == interactions
+        assert model.u_ia.standard == approx(
+            expected['s'][ANOVA.IA])
+        assert_frame_equal(model.rnr(evaluate_ia=True), expected)
+
+    def test_rnr_rejects_unbalanced_design(
+            self, rnr_multifactor_model: GageRnRModel) -> None:
+        model = rnr_multifactor_model
+        model.data = model.data.drop(index=0)
+
+        with pytest.raises(ValueError, match='balanced, complete'):
+            model.rnr()
 
     def test_anova_table(self, rnr_thick_model: GageRnRModel) -> None:
         """Verification done with Minitab v22.2

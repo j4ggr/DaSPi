@@ -1726,9 +1726,9 @@ class LinearModel(BaseHTMLReprModel):
 
 class GageStudyModel(LinearModel):
     """Calculates uncertainties for a measurement system (MSA Type 1 
-    study), supporting one or multiple GageEstimator instances. If 
-    multiple are provided, the uncertainty for linearity is also 
-    calculated.
+    study), supporting one or multiple GageEstimator instances. By
+    default, linearity uncertainty is estimated when more than two
+    distinct reference values are present.
 
     Parameters
     ----------
@@ -1742,9 +1742,10 @@ class GageStudyModel(LinearModel):
         This column is also used to identify which measured 
         values belong to which reference part. If the column has missing 
         values, the pandas method `ffill()` is used to ensure that the 
-        column is filled. The uncertainty u_lin is determined if the 
-        column contains several reference values, unless a known 
-        measurement uncertainty is given with the argument `u_lin`.
+        column is filled. The uncertainty u_lin is estimated when the
+        column contains more than two distinct reference values, unless
+        a known measurement uncertainty is given with the argument
+        `u_lin`.
     tolerance : float | SpecLimits | Specification
         The specification limits for the measurement system. This can 
         be a float, a `SpecLimits` instance or a `Specification` 
@@ -1773,12 +1774,12 @@ class GageStudyModel(LinearModel):
         deviate from the true value due to consistent inaccuracies.
         The default is None.
     u_lin : MeasurementUncertainty | None, optional
-        The measurement uncertainty for linearity `u_LIN` is determined 
-        if multiple reference values are provided. This parameter 
-        assesses how well the measured values conform to a linear 
-        relationship with the reference values. However, it will not be 
-        determined if a known measurement uncertainty is provided here. 
-        The default is None.
+        The measurement uncertainty for linearity `u_LIN`. If omitted,
+        it is estimated from the regression lack of fit when more than
+        two distinct reference values are provided; with two or fewer,
+        it is set to zero. This parameter assesses how well measured
+        values conform to a linear relationship with the reference
+        values. The default is None.
     u_rest : MeasurementUncertainty | None, optional
         The uncertainty for further uncertainties not covered by the 
         parameters above. This parameter accounts for all additional 
@@ -1798,9 +1799,8 @@ class GageStudyModel(LinearModel):
         - k=2 corresponds to a confidence interval of 95.45%
         - k=3 corresponds to a confidence interval of 99.73%
     tolerance_ratio : float, optional
-        The ratio of the tolerance to the standard deviation of the
-        measurement system. If the ratio is below this limit, the
-        measurement system is considered unacceptable. Default is 0.2.
+        The fraction of the full tolerance used to set the adjusted
+        limits for the Cg and Cgk calculations. Default is 0.2.
     q_ms_limit : float, optional
         The limit for the Q_MS value. If the Q_MS is below this limit,
         the measurement system is considered acceptable. 
@@ -1814,9 +1814,9 @@ class GageStudyModel(LinearModel):
         is below this limit, the measurement system is considered
         unacceptable. Default is 1.33.
     resolution_ratio_limit : float, optional
-        The ratio of the resolution to the standard deviation of the
-        measurement system. If the ratio is below this limit, the
-        measurement system is considered unacceptable. Default is 0.05.
+        The maximum allowed ratio of resolution to tolerance. A
+        measurement system is considered acceptable when this ratio is
+        at or below the limit. Default is 0.05.
     bias_corrected : bool, optional
         Indicates whether the bias is corrected for the Gage R&R study. 
         If True, the bias is not included in the measurement uncertainty; 
@@ -1848,10 +1848,14 @@ class GageStudyModel(LinearModel):
 
     Notes
     -----
-    If only one reference is provided, the uncertainty for linearity 
-    (LIN) will be 0.0. If multiple references are provided, the 
-    uncertainty for linearity will be calculated based on the 
-    standard deviation of the biases of the GageEstimator instances.
+    Unless `u_lin` is provided, linearity uncertainty is estimated only
+    when there are more than two distinct reference values. The
+    estimate is the square root of the difference between the linear
+    regression residual sum of squares and the reference-level ANOVA
+    residual sum of squares, divided by `n_references - 2`. It is zero
+    for two or fewer reference values. The study bias is the signed
+    bias with the greatest absolute magnitude among the reference-level
+    GageEstimator instances.
     """
     __slots__ = (
         '_T_min_UMS',
@@ -2094,9 +2098,10 @@ class GageStudyModel(LinearModel):
 
     @property
     def bias(self) -> float:
-        """Returns the bias of the Gage study (read-only)."""
+        """Return the signed reference bias with greatest magnitude."""
         if self._bias is None:
-            self._bias = max(g.bias for g in self.ref_gages)
+            self._bias = max(
+                (g.bias for g in self.ref_gages), key=abs)
         return self._bias
 
     @property
@@ -2111,7 +2116,11 @@ class GageStudyModel(LinearModel):
 
     @property
     def n_replications(self) -> int:
-        """Get the number of replications for each reference (read-only). """
+        """Return the integer-average replications per reference.
+
+        This equals the replication count for every reference only when
+        the study is balanced.
+        """
         return self.n_samples // self.n_references
 
     @property
@@ -2180,8 +2189,11 @@ class GageStudyModel(LinearModel):
 
     @property
     def u_lin(self) -> MeasurementUncertainty:
-        """The uncertainty of linearity of the measurement system 
-        (read-only)."""
+        """Return regression lack-of-fit uncertainty for linearity.
+
+        It is estimated only when more than two references are available;
+        otherwise the automatically calculated standard uncertainty is 0.
+        """
         if self._u_lin is None:
             if self.n_references > 2:
                 y = self.source[self.target]
@@ -2488,7 +2500,7 @@ class GageRnRModel(LinearModel):
         uncertainty is determined based on the data. To account for this 
         uncertainty, provide the column name containing the categorical 
         variables for the different measurement systems, test nests, or 
-        similar. If not specified, the default value is 'None'.
+        similar. If not specified, the default is None.
     u_t: MeasurementUncertainty | str | None, optional
         Indicates the measurement uncertainty related to temperature 
         dependence. This uncertainty can be assessed using the data 
@@ -2498,13 +2510,13 @@ class GageRnRModel(LinearModel):
           variables for different temperatures.
         - Method B: Specify a MeasurementUncertainty instance directly.
 
-        If neither method is applied, the default value is 'None'.
+        If neither method is applied, the default is None.
     u_stab: str | None, optional
         Represents the measurement uncertainty related to the stability 
         of the measurement system. This uncertainty is determined from 
         the data. To include this uncertainty, enter the column name 
         containing the categorical variables for the relevant 
-        conditions. If not specified, the default value is 'None'.
+        conditions. If not specified, the default is None.
     u_obj: MeasurementUncertainty | str | None, optional
         Specifies the measurement uncertainty associated with the 
         inhomogeneity of the object. This uncertainty can be determined 
@@ -2515,14 +2527,14 @@ class GageRnRModel(LinearModel):
           categorical variables for calculation from the data.
         - Method B: Specify a MeasurementUncertainty instance directly.
 
-        If neither method is applied, the default value is 'None'.
+        If neither method is applied, the default is None.
     u_rest: MeasurementUncertainty | None, optional
         Accounts for uncertainties not covered by the parameters above. 
         This parameter considers additional sources of uncertainty that 
         may impact the overall measurement, such as environmental 
         conditions, operator influences, or other unknown variables. If 
-        known, specify the uncertainty here; otherwise, the default 
-        value is 'None'.
+        known, specify the uncertainty here; otherwise, the default is
+        None.
     fit_at_init : bool, optional
         If True, the model is fitted at initialization. Otherwise, the
         model is fitted after calling the `fit` method. Default is True.
@@ -2566,6 +2578,13 @@ class GageRnRModel(LinearModel):
 
     [4] VDA Band 5, Mess- und Prüfprozesse. Eignung, Planung und Management
     (Juli 2021) 3. überarbeitete Auflage
+
+    Notes
+    -----
+    Variance components returned by `rnr()` require a complete, balanced
+    crossed design after rows with missing values are excluded. The model
+    estimates main effects and two-factor interactions; higher-order
+    interactions are not separately estimated.
     """
 
     __slots__ = (
@@ -2577,6 +2596,7 @@ class GageRnRModel(LinearModel):
         '_k',
         '_n_samples',
         '_rnr',
+        '_rnr_excluded_interactions',
         '_u_av',
         '_u_evo',
         '_u_gv',
@@ -2599,6 +2619,7 @@ class GageRnRModel(LinearModel):
     _gage: GageStudyModel
     _k: int | float
     _n_samples: int
+    _rnr_excluded_interactions: set[str]
     _rnr: DataFrame
     _u_av: MeasurementUncertainty | str | None
     _u_evo: MeasurementUncertainty | None
@@ -2652,13 +2673,15 @@ class GageRnRModel(LinearModel):
         self._u_rest = u_rest
         self._u_mp = None
         self._evaluate_ia = 'auto'
+        self._rnr_excluded_interactions = set()
         u_old = (part, u_av, u_gv, u_t, u_stab, u_obj)
         u_new = ('PV', 'AV', 'GV', 'T', 'STAB', 'OBJ')
         self.u_map = {
             old: new for old, new in zip(u_old, u_new) if isinstance(old, str)}
         factors = list(self.u_map.keys())
-        self._n_samples = int(source[target].notna().sum())
-        self.n_levels = source[factors].nunique().rename(self.u_map)
+        complete_source = source[[target, *factors]].dropna()
+        self._n_samples = len(complete_source)
+        self.n_levels = complete_source[factors].nunique().rename(self.u_map)
         self.n_levels[ANOVA.EV] = self.n_samples // np.prod(self.n_levels) # type: ignore
             
         super().__init__(
@@ -2870,6 +2893,61 @@ class GageRnRModel(LinearModel):
         specified name."""
         return int(np.prod(self.n_levels[self.n_levels.index != name]))
 
+    def _balanced_factor_levels_(self) -> 'Series[int]':
+        """Return factor levels and replications for a complete balanced 
+        study.
+        
+        This method ensures that the design is balanced and complete,
+        and returns the number of levels for each factor along with the
+        number of replications for the experimental units.
+        """
+        factor_names = list(self.u_map)
+        factor_columns = [self.feature_map[name] for name in factor_names]
+        target_column = self.target_map[self.target]
+        data = self.data[[*factor_columns, target_column]].dropna()
+        if data.empty:
+            raise ValueError(
+                'Gage R&R variance components require a balanced, complete '
+                'crossed design.')
+
+        counts = data.groupby(factor_columns, observed=True).size()
+        levels = pd.Series({
+            self.u_map[name]: int(data[column].nunique())
+            for name, column in zip(factor_names, factor_columns)
+        }, dtype='int64')
+        expected_cells = int(np.prod(levels))
+        if len(counts) != expected_cells or counts.nunique() != 1:
+            raise ValueError(
+                'Gage R&R variance components require a balanced, complete '
+                'crossed design.')
+
+        levels[ANOVA.EV] = int(counts.iloc[0])
+        return levels
+
+    def _invalidate_rnr_uncertainties_(self) -> None:
+        """Clear uncertainty values that depend on the interaction
+        model.
+        
+        The method resets all uncertainty attributes related to the R&R 
+        analysis.
+        """
+        self._u_evo = None
+        self._u_ia = None
+        self._u_mp = None
+        for attribute, name in (
+                ('_u_av', ANOVA.AV),
+                ('_u_gv', ANOVA.GV),
+                ('_u_t', 'T'),
+                ('_u_stab', 'STAB'),
+                ('_u_obj', 'OBJ')):
+            for factor, mapped_name in self.u_map.items():
+                if mapped_name == name:
+                    setattr(self, attribute, factor)
+                    break
+        self._df_u = pd.DataFrame()
+        self._df_ump = pd.DataFrame()
+        self._df_ums = pd.DataFrame()
+
     def rnr(
             self,
             evaluate_ia: bool | Literal['auto'] = 'auto'
@@ -2878,13 +2956,16 @@ class GageRnRModel(LinearModel):
         
         The table contains the following rows:
 
-        - R&R: The sum of repeatability and reproducibility.
+        - R&R: The sum of repeatability, included reproducibility factors,
+          and (when evaluated) interaction.
         - EV: The repeatability component (Equipement Variation).
-        - AV or GV: The reproducibility component 
-          (Appriser or Gage Variation).
-        - Part: The part-to-part component.
-        - Total: The sum of the repeatability, reproducibility, 
-          and part-to-part.
+        - AV, GV, T, STAB, OBJ: Estimated components for the corresponding
+          appraiser, gage, temperature, stability, and object factors,
+          when supplied as data columns.
+        - IA: The sum of included two-factor interaction components,
+          present only when interactions are evaluated.
+        - PV: The part-to-part component.
+        - Total: The sum of all reported variance components.
 
         The table contains the following columns:
 
@@ -2900,10 +2981,12 @@ class GageRnRModel(LinearModel):
         Parameters
         ----------
         evaluate_ia: bool | Literal['auto'] = 'auto'
-            Whether to include the interaction term in the analysis.
-            If 'auto', the interaction term is included if it is 
-            significant. Otherwise, the interaction term is excluded and
-            the model is refit without the interaction term.
+            Whether to include two-factor interaction terms in the
+            analysis. If 'auto', all interactions are included when at
+            least one is significant; otherwise, all are excluded and
+            the model is refit without them. Interactions excluded by a
+            previous `rnr(evaluate_ia=False)` call are restored by a
+            later call with `evaluate_ia=True`.
 
         Returns
         -------
@@ -2945,9 +3028,13 @@ class GageRnRModel(LinearModel):
         -----
         The mean squarse used for the calculation of the variances are
         computed using the `anova` method. The variance components are 
-        then calculated as follows:
+        then calculated as follows. The calculations require a complete,
+        balanced crossed design after rows containing missing factor or
+        target values are omitted. For multiple factors, the fitted
+        model includes main effects and two-factor interactions only;
+        higher-order interactions are part of the residual variation.
 
-        **With interaction term:**
+        **Standard two-factor part/operator study with interaction:**
 
         $$
         s^2_{EV} = MS_{EV} = MS_{residual}
@@ -2969,7 +3056,7 @@ class GageRnRModel(LinearModel):
         s^2_{AV} = s^2_{operator} + s^2_{IA}
         $$
 
-        **Without interaction term:**
+        **Standard two-factor part/operator study without interaction:**
 
         $$
         s^2_{EV} = MS_{EV} = MS_{residual}
@@ -2983,7 +3070,7 @@ class GageRnRModel(LinearModel):
         s^2_{part} = \\frac{MS_{part} - MS_{EV}}{n_{operator} n_{replication}}
         $$
 
-        **Variance summary:**
+        For this standard two-factor study:
 
         $$
         s^2_{RnR} = s^2_{EV} + s^2_{AV}
@@ -2992,6 +3079,32 @@ class GageRnRModel(LinearModel):
         $$
         s^2_{total} = s^2_{RnR} + s^2_{part}
         $$
+
+        For multiple factors, each included two-factor interaction `i:j`
+        is estimated as:
+
+        $$
+        s^2_{i:j} =
+        \\frac{MS_{i:j} - MS_{EV}}
+        {n_{replication} \\prod_{k \\notin \\{i,j\\}} n_k}
+        $$
+
+        For a main factor `i`, its component is:
+
+        $$
+        s^2_i =
+        \\frac{MS_i - MS_{EV}
+        - \\sum_{j: i:j\\text{ is included}} (MS_{i:j} - MS_{EV})}
+        {n_{replication} \\prod_{j \\ne i} n_j}
+        $$
+
+        Each interaction contributes only to the main effects that
+        participate in it.
+
+        For all supported designs, the R&R component is the sum of EV,
+        all non-part main-effect components, and IA when interactions
+        are evaluated. The total component is R&R plus PV.
+        Negative component estimates are reported as zero.
         """
         if not self._rnr.empty and self._evaluate_ia == evaluate_ia:
             return self._rnr
@@ -3000,6 +3113,8 @@ class GageRnRModel(LinearModel):
             evaluate_ia = self.has_significant_interactions()
         assert evaluate_ia in (True, False), (
             f'evaluate_ia must be True, False, or auto, got {evaluate_ia}')
+        if self._evaluate_ia != evaluate_ia:
+            self._invalidate_rnr_uncertainties_()
         self._evaluate_ia = evaluate_ia
 
         idx_map = {ANOVA.RESIDUAL: ANOVA.EV} | self.u_map
@@ -3009,29 +3124,53 @@ class GageRnRModel(LinearModel):
             + [ANOVA.IA])
         idx_order = [ANOVA.RNR] + idx_rnr_sum + [ANOVA.PV, ANOVA.TOTAL]
         columns = ANOVA.RNR_COLNAMES
-        if not self._evaluate_ia:
-            idx_rnr_sum.pop(idx_rnr_sum.index(ANOVA.IA))
-            idx_order.pop(idx_order.index(ANOVA.IA))
-            for parameter in self.parameters:
-                if ANOVA.SEP in parameter:
-                    self.eliminate(parameter)
-            if self.excluded:
+        self.n_levels = self._balanced_factor_levels_()
+        if self._evaluate_ia and self._rnr_excluded_interactions:
+            self.excluded.difference_update(self._rnr_excluded_interactions)
+            self._rnr_excluded_interactions.clear()
+            self.fit()
+        elif not self._evaluate_ia:
+            idx_rnr_sum.remove(ANOVA.IA)
+            idx_order.remove(ANOVA.IA)
+            original_excluded = self.excluded.copy()
+            for parameter in self.interactions:
+                self.eliminate(parameter)
+            self._rnr_excluded_interactions.update(
+                self.excluded - original_excluded)
+            if self.excluded != original_excluded:
                 self.fit()
 
         anova = self.anova().copy().rename(index=idx_map)
         ms = anova['MS']
-        ems: dict[str, float] = {ANOVA.EV: ms[ANOVA.EV]}
+        ms_error = ms[ANOVA.EV]
+        ems: dict[str, float] = {ANOVA.EV: ms_error}
+        interaction_adjustments = {name: 0.0 for name in self.u_map.values()}
         if self._evaluate_ia:
-            ms_iai = [ms[i] for i in self.interactions]
-            _ms = sum(ms_iai)
-            ems[ANOVA.IA] = sum(
-                max(0, (msi - ms[ANOVA.EV]) / self.n_levels[ANOVA.EV])
-                for msi in ms_iai)
-        else:
-            _ms = ms[ANOVA.EV]
+            levels = self.n_levels.drop(index=ANOVA.EV)
+            interaction_components = []
+            for interaction in self.interactions:
+                factors = tuple(
+                    self.u_map.get(name, name)
+                    for name in interaction.split(ANOVA.SEP))
+                if len(factors) != 2:
+                    raise ValueError(
+                        'Gage R&R variance components support '
+                        'two-factor interactions only.')
+                divisor = int(
+                    self.n_levels[ANOVA.EV]
+                    * np.prod(levels[~levels.index.isin(factors)]))
+                component = (ms[interaction] - ms_error) / divisor
+                interaction_components.append(max(0.0, component))
+                adjustment = ms[interaction] - ms_error
+                for factor in factors:
+                    interaction_adjustments[factor] += adjustment
+            ems[ANOVA.IA] = sum(interaction_components)
+
         for name in self.u_map.values():
-            ems[name] = (ms[name] - _ms) / self._ems_divisor(name)
-        
+            error_adjustment = ms_error + interaction_adjustments[name]
+            ems[name] = (
+                ms[name] - error_adjustment) / self._ems_divisor(name)
+
         rnr = pd.DataFrame(
             columns=ANOVA.RNR_COLNAMES,
             index=idx_order)
@@ -3043,6 +3182,7 @@ class GageRnRModel(LinearModel):
         rnr[columns[3]] = 6 * rnr[columns[2]]
         rnr[columns[4]] = rnr[columns[3]] / rnr[columns[3]][ANOVA.TOTAL]
         rnr[columns[5]] = rnr[columns[3]] / self.tolerance
+
         self._rnr = rnr
         return self._rnr
     
