@@ -248,6 +248,26 @@ class TestLinearModel:
         assert gof['p_least'].iloc[-2] >= lm2.alpha
         assert lm2.main_parameters == ['C']
 
+    @pytest.mark.parametrize(
+        'rsquared_max, remaining', [(1.0, ['A', 'B']), (0.99, ['A'])])
+    def test_recursive_elimination_skips_nonsignificant_intercept(
+            self, rsquared_max: float, remaining: list[str]) -> None:
+        a = np.tile([-1, -1, 1, 1], 2)
+        b = np.tile([-1, 1, -1, 1], 2)
+        noise = np.repeat([-1, 1], 4)
+        source = pd.DataFrame({'A': a, 'B': b, 'Target': 10*a + 4*b + noise})
+        lm = LinearModel(source, 'Target', ['A', 'B'], encode_factors=False)
+        p_values = lm.p_values()
+        assert p_values['Intercept'] > lm.alpha
+        assert (p_values[['A', 'B']] < lm.alpha).all()
+        assert 0.99 < lm.model.rsquared < 1.0
+
+        gof = pd.concat(lm.recursive_elimination(rsquared_max=rsquared_max))
+
+        assert lm.parameters == ['Intercept', *remaining]
+        assert gof[ANOVA.P_LEAST].iloc[-1] == approx(
+            lm.p_values(include_intercept=False).max())
+
     def test_formula_at_epoch_and_refit(self, lm2: LinearModel) -> None:
         df_gof = pd.concat(list(lm2.recursive_elimination()))
 

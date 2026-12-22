@@ -342,9 +342,9 @@ class LinearModel(BaseHTMLReprModel):
         be influenced. No interactions are created for these variables.
         Default is None, which means no covariates are used.
     alpha : float, optional
-        Threshold as alpha risk. All factors, including continuous and 
-        intercept, that have a p-value smaller than alpha are removed 
-        during the automatic elimination of the factors. Default is 0.05.
+        Significance threshold for automatic elimination. A p-value
+        greater than alpha for a term eligible for removal can trigger
+        another elimination step. Default is 0.05.
     skip_intercept_as_least : bool, optional
         If True, the intercept is not removed as a least significant 
         term when using recursive factor elimination. Also if True, the
@@ -431,10 +431,7 @@ class LinearModel(BaseHTMLReprModel):
         'target_map',)
     
     _alpha: float
-    """The alpha risk threshold used for automatic elimination of 
-    factors during model simplification. All factors, including 
-    continuous and intercept, that have a p-value smaller than this 
-    alpha are removed from the model."""
+    """The significance threshold used during automatic elimination."""
     _anova: DataFrame
     """The `_anova` attribute is a Pandas DataFrame that stores the 
     ANOVA table for the fitted linear regression model. This attribute 
@@ -893,8 +890,8 @@ class LinearModel(BaseHTMLReprModel):
             - 'r2' = R-squared of the model
             - 'r2_adj' = adjusted R-squared
             - 'least_parameter' = the least significant term
-            - 'p_least' = The p-value of least significant term, coming
-            from ANOVA table Type-III.
+            - 'p_least' = The largest available Type-III ANOVA p-value
+            among terms eligible for elimination.
             - 'hierarchical' = True if model is hierarchical
         """
         self.anova(typ='III', vif=False)
@@ -903,7 +900,8 @@ class LinearModel(BaseHTMLReprModel):
             ANOVA.FORMULA: self.formula,
             ANOVA.HIERARCHICAL: self.is_hierarchical(),
             ANOVA.LEAST_PARAMETER: self.least_parameter(),
-            ANOVA.P_LEAST: self.p_values().max(),
+            ANOVA.P_LEAST: self.p_values(
+                include_intercept=not self.skip_intercept_as_least).max(),
             's': self.uncertainty,
             ANOVA.AIC: self.model.aic,
             ANOVA.R2: self.model.rsquared,
@@ -1188,20 +1186,24 @@ class LinearModel(BaseHTMLReprModel):
             ) -> Generator[DataFrame, Any]:
         """Perform a recursive parameter elimination on the fitted model.
         
-        This function starts with the complete model and recursively 
-        eliminates parameters based on their p-values, until only 
-        significant parameters remain in the model. The function yields 
-        the goodness-of-fit metrics at each step of the elimination
-        process.
+        Starting from the complete model, this method removes one term
+        at a time and refits. It continues if an eligible p-value
+        exceeds alpha, all eligible p-values are missing, or R^2 exceeds
+        `rsquared_max`, unless the minimum model size has been reached.
+        It yields goodness-of-fit metrics as elimination progresses.
         
         Parameters
         ----------
-        rsquared_max : float in (0, 1), optional
-            If given, the model must have a lower R^2 value than the 
-            given threshold, by default 0.99
+        rsquared_max : float in (0, 1], optional
+            In-sample R^2 above this threshold triggers another removal
+            even if the eligible terms are significant. Default is 0.99.
+            This is a pruning heuristic, not a guarantee against
+            overfitting. Use 1.0 to disable R^2-based pruning.
         ensure_hierarchy : bool, optional
-            Adds factors at the end to ensure model is hierarchical, 
-            by default True
+            Restore missing main effects and lower-order interactions
+            required by retained interactions after elimination. This
+            can restore nonsignificant terms or raise R^2 above the
+            threshold. Default is True.
         **kwds
             Additional keyword arguments for `ols` function of 
             `statsmodels.formula.api`.
@@ -1211,6 +1213,11 @@ class LinearModel(BaseHTMLReprModel):
         DataFrame
             The goodness-of-fit metrics at each step of the recursive 
             feature elimination.
+
+        Notes
+        -----
+        P-values from the selected model are exploratory, not
+        confirmatory: the same data were used to choose the terms.
         
         Examples
         --------
@@ -1488,31 +1495,32 @@ class LinearModel(BaseHTMLReprModel):
         return parameters
     
     def has_insignificant_term(self, rsquared_max: float = 0.99) -> bool:
-        """Check if the fitted model has any insignificant terms.
+        """Check whether backward elimination should remove another term.
 
         Parameters
         ----------
-        rsquared_max : float in (0, 1), optional
-            The maximum R^2 value that the model can have to be 
-            considered significant. If not provided, by default 0.99.
+        rsquared_max : float in (0, 1], optional
+            An in-sample R^2 greater than this threshold triggers
+            removal, even if all eligible terms are significant.
+            Default is 0.99.
 
         Returns
         -------
         bool
-            Returns True if the model has any insignificant terms, and 
-            False otherwise.
+            Whether the model is above its minimum size and has an
+            eligible p-value above alpha, has no available eligible
+            p-values, or exceeds `rsquared_max`.
         """
         n_terms_min = 2 if self.skip_intercept_as_least else 1
         if len(self.terms) == n_terms_min:
             return False
         
-        if all(self.p_values().isna()):
-            return True
-        
-        has_insignificant = (
-            self._p_values.max() > self.alpha
+        p_values = self.p_values(
+            include_intercept=not self.skip_intercept_as_least)
+        return (
+            p_values.isna().all()
+            or p_values.max() > self.alpha
             or self.model.rsquared > rsquared_max)
-        return has_insignificant
 
     def has_significant_interactions(self) -> bool:
         """True if fitted model has significant interactions."""
