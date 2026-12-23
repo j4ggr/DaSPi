@@ -142,6 +142,24 @@ model.refit_at_epoch(df_gof, epoch=5)
 chart.refit_at_epoch(5)
 ```
 
+### Exact Subset Selection for Small Designs
+
+Use `model.best_subset()` when you want the lowest small-sample corrected AIC
+(AICc) among hierarchical subsets rather than the best model along a single
+elimination path:
+
+```python
+model.best_subset(rsquared_max=0.99)
+print(model.formula)
+```
+
+The search compares models on the same complete cases, retains the intercept,
+and excludes candidates with in-sample R² above the ceiling. It can select an
+intercept-only model. If the search would exceed `max_models` (1024 by default),
+it raises without changing the model; for larger designs, use backward
+elimination instead. The winner's term p-values are exploratory, just as
+after backward elimination.
+
 ---
 
 ## Real-World Example: Quality Investigation

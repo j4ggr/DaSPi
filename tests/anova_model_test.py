@@ -1,3 +1,4 @@
+import itertools
 import sys
 import patsy.design_info
 import patsy.highlevel
@@ -6,6 +7,7 @@ from pytest import approx
 
 import numpy as np
 import pandas as pd
+import statsmodels.formula.api as smf
 
 from pytest import approx
 from pathlib import Path
@@ -267,6 +269,65 @@ class TestLinearModel:
         assert lm.parameters == ['Intercept', *remaining]
         assert gof[ANOVA.P_LEAST].iloc[-1] == approx(
             lm.p_values(include_intercept=False).max())
+
+    @pytest.mark.parametrize('rsquared_max', [0.99, 1.0])
+    def test_best_subset_finds_exact_optimum_on_common_rows(
+            self, rsquared_max: float) -> None:
+        combinations = np.array(list(itertools.product([-1, 1], repeat=4)))
+        a, b, c, noise = combinations.T
+        source = pd.DataFrame({
+            'A': a, 'B': b, 'C': c, 'Target': 10*a*b + 3*c + noise})
+        source.loc[len(source)] = [1, 1, np.nan, 1000]
+        lm = LinearModel(source, 'Target', ['A', 'B'], ['C'], order=2)
+        assert lm.model.rsquared > 0.99
+        lm.eliminate('A:B').fit()
+
+        assert lm.best_subset(rsquared_max=rsquared_max) is lm
+
+        reference = [
+            smf.ols(f'Target ~ {terms}{covariate}', source.dropna()).fit()
+            for terms in ('1', 'A', 'B', 'A + B', 'A + B + A:B')
+            for covariate in ('', ' + C')]
+        best = min(
+            (model for model in reference if model.rsquared <= rsquared_max),
+            key=lambda model: model.info_criteria('aicc', dk_params=1))
+        assert lm.model.nobs == len(combinations)
+        assert lm.model.rsquared <= rsquared_max
+        assert lm.model.info_criteria('aicc', dk_params=1) == approx(
+            best.info_criteria('aicc', dk_params=1))
+        expected = ['Intercept', 'A', 'B', 'A:B']
+        if rsquared_max == 1.0:
+            expected.append('C')
+        assert set(lm.parameters) == set(expected)
+        assert lm.is_hierarchical()
+        assert lm.formula == lm.model.model.formula
+
+    def test_best_subset_can_select_intercept_only(self) -> None:
+        source = pd.DataFrame({
+            'A': [-1, -1, 1, 1] * 2, 'Target': [1, 3, 1, 3] * 2})
+        lm = LinearModel(source, 'Target', ['A'], encode_factors=False)
+
+        lm.best_subset()
+
+        assert lm.parameters == ['Intercept']
+        assert lm.formula == 'y ~ 1'
+        gof = lm.gof_metrics().iloc[0]
+        assert pd.isna(gof[ANOVA.LEAST_PARAMETER])
+        assert pd.isna(gof[ANOVA.P_LEAST])
+        assert lm.predict({})['Target'].tolist() == approx([2])
+        assert lm.fit().parameters == ['Intercept']
+
+    def test_best_subset_does_not_install_partial_result(
+            self, lm: LinearModel) -> None:
+        lm.fit().eliminate('bad').fit()
+        original_model = lm.model
+        original_formula = lm.formula
+
+        with pytest.raises(RuntimeError, match='max_models=1'):
+            lm.best_subset(max_models=1)
+
+        assert lm.model is original_model
+        assert lm.formula == original_formula
 
     def test_formula_at_epoch_and_refit(self, lm2: LinearModel) -> None:
         df_gof = pd.concat(list(lm2.recursive_elimination()))

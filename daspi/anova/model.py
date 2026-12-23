@@ -75,6 +75,7 @@ measurement uncertainty propagation.
 import itertools
 import warnings
 from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import Generator
 from functools import lru_cache
 from typing import Any, Literal, LiteralString, Self, overload
@@ -640,12 +641,15 @@ class LinearModel(BaseHTMLReprModel):
         (excluding the excluded factors) separated by '+' (read-only)."""
         if self._model is None:
             return self.initial_formula
-    
-        ignore = list(self.excluded) + [ANOVA.INTERCEPT]
+
+        return self._formula_with_exclusions_(self.excluded)
+
+    def _formula_with_exclusions_(self, excluded: set[str]) -> str:
+        ignore = excluded | {ANOVA.INTERCEPT}
         terms = [t for t in self._initial_terms if t not in ignore]
-        if ANOVA.INTERCEPT in self.excluded:
+        if ANOVA.INTERCEPT in excluded:
             terms = ['-1'] + terms
-        return f'{self.target_map[self.target]} ~ {" + ".join(terms)}'
+        return f'{self.target_map[self.target]} ~ {" + ".join(terms) or "1"}'
     
     @property
     def effect_threshold(self) -> float:
@@ -789,6 +793,8 @@ class LinearModel(BaseHTMLReprModel):
         """
         include_intercept = not self.skip_intercept_as_least
         p_values = self.p_values(include_intercept)
+        if p_values.empty:
+            raise ValueError('The fitted model has no terms eligible for elimination.')
         if any(p_values.isna()):
             effects = self.effects(include_intercept).copy()
             effect_mask = effects.isna()
@@ -889,19 +895,22 @@ class LinearModel(BaseHTMLReprModel):
             - 'aic' = Akaike's information criteria
             - 'r2' = R-squared of the model
             - 'r2_adj' = adjusted R-squared
-            - 'least_parameter' = the least significant term
+            - 'least_parameter' = the least significant eligible term,
+            or None when no term is eligible.
             - 'p_least' = The largest available Type-III ANOVA p-value
             among terms eligible for elimination.
             - 'hierarchical' = True if model is hierarchical
         """
         self.anova(typ='III', vif=False)
+        p_values = self.p_values(
+            include_intercept=not self.skip_intercept_as_least)
         data = {
             ANOVA.EPOCH: index + 1 if isinstance(index, int) else index,
             ANOVA.FORMULA: self.formula,
             ANOVA.HIERARCHICAL: self.is_hierarchical(),
-            ANOVA.LEAST_PARAMETER: self.least_parameter(),
-            ANOVA.P_LEAST: self.p_values(
-                include_intercept=not self.skip_intercept_as_least).max(),
+            ANOVA.LEAST_PARAMETER: (
+                None if p_values.empty else self.least_parameter()),
+            ANOVA.P_LEAST: p_values.max(),
             's': self.uncertainty,
             ANOVA.AIC: self.model.aic,
             ANOVA.R2: self.model.rsquared,
@@ -1176,6 +1185,111 @@ class LinearModel(BaseHTMLReprModel):
                 f'Given parameter {parameter} was not excluded from model',
                 UserWarning)
         self.excluded.discard(term)
+        return self
+
+    def best_subset(
+            self,
+            rsquared_max: float = 0.99,
+            max_models: int = 1024) -> Self:
+        """Fit the hierarchical subset with the lowest corrected AIC (AICc).
+
+        Compare all hierarchical subsets of the original terms, regardless
+        of current exclusions. The intercept is always retained and the
+        intercept-only model is a candidate. Each candidate uses the same
+        complete cases for the response and all original predictors.
+        Rank-deficient models and models without finite R^2 or AICc are
+        ineligible. AICc counts the residual variance as a parameter.
+        Ties in AICc favor fewer terms.
+
+        Parameters
+        ----------
+        rsquared_max : float, optional
+            Hard upper bound on in-sample R^2, inclusive. Use 1.0 to
+            impose no additional restriction. Default is 0.99.
+        max_models : int, optional
+            Maximum number of hierarchical candidates to fit. Default is
+            1024. The search raises rather than returning an unverified
+            optimum when the limit is exceeded.
+
+        Returns
+        -------
+        Self
+            This instance fitted with the winning subset on the
+            complete-case data used for selection.
+
+        Raises
+        ------
+        ValueError
+            If the settings are invalid or no eligible model exists.
+        RuntimeError
+            If the search would exceed `max_models`.
+
+        Notes
+        -----
+        The fitted model and exclusions are only updated on success.
+        Neither the R^2 ceiling nor AICc replaces independent validation.
+        """
+        if not 0 <= rsquared_max <= 1:
+            raise ValueError('rsquared_max must be between 0 and 1.')
+        if not isinstance(max_models, int) or max_models < 1:
+            raise ValueError('max_models must be a positive integer.')
+
+        target = self.target_map[self.target]
+        data = self.data.dropna(subset=[target, *self.feature_map.values()])
+        if data[target].nunique() < 2:
+            raise ValueError('Best-subset search requires a varying response '
+                             'on the complete cases.')
+
+        terms = sorted(
+            (term for term in self._initial_terms if term != ANOVA.INTERCEPT),
+            key=interaction_order)
+        parents = {term: set(hierarchical([term])) - {term} for term in terms}
+
+        def candidates() -> Generator[tuple[str, ...], None, None]:
+            pending: deque[tuple[int, tuple[str, ...]]] = deque([(0, ())])
+            yield ()
+            while pending:
+                start, included = pending.popleft()
+                for i in range(start, len(terms)):
+                    term = terms[i]
+                    if parents[term].issubset(included):
+                        candidate = (*included, term)
+                        yield candidate
+                        pending.append((i + 1, candidate))
+
+        all_terms = set(terms)
+        best_model: RegressionResultsWrapper | None = None
+        best_excluded: set[str] = set()
+        best_score = (np.inf, len(terms) + 1)
+        for count, included in enumerate(candidates(), start=1):
+            if count > max_models:
+                raise RuntimeError(
+                    f'Best-subset search exceeded max_models={max_models}. '
+                    'Increase the limit or use recursive_elimination.')
+            excluded = all_terms.difference(included)
+            formula = self._formula_with_exclusions_(excluded)
+            model = smf.ols(formula, data, missing='raise').fit()
+            n_params = len(model.params)
+            if model.model.rank != n_params or model.nobs <= n_params + 2:
+                continue
+            if not np.isfinite(model.rsquared) or model.rsquared > rsquared_max:
+                continue
+            if model.ssr <= 0:
+                continue
+            aicc = float(model.info_criteria('aicc', dk_params=1))
+            score = (aicc, len(included))
+            if np.isfinite(aicc) and score < best_score:
+                best_score = score
+                best_model = model
+                best_excluded = excluded
+
+        if best_model is None:
+            raise ValueError(
+                'No full-rank subset has finite AICc and satisfies '
+                f'rsquared_max={rsquared_max}.')
+        self._reset_tables_()
+        self.excluded = best_excluded
+        self._model = best_model
         return self
     
     def recursive_elimination(
@@ -1512,12 +1626,12 @@ class LinearModel(BaseHTMLReprModel):
             p-values, or exceeds `rsquared_max`.
         """
         n_terms_min = 2 if self.skip_intercept_as_least else 1
-        if len(self.terms) == n_terms_min:
+        if len(self.terms) <= n_terms_min:
             return False
         
         p_values = self.p_values(
             include_intercept=not self.skip_intercept_as_least)
-        return (
+        return bool(
             p_values.isna().all()
             or p_values.max() > self.alpha
             or self.model.rsquared > rsquared_max)
@@ -1552,7 +1666,8 @@ class LinearModel(BaseHTMLReprModel):
             The values for which you want to predict. Make sure that all
             non interaction parameters are given in xs. If multiple 
             values are to be predicted, provide a list of values for 
-            each factor level.
+            each factor level. For an intercept-only model, pass an
+            empty dict to obtain one prediction.
             
         Returns
         -------
@@ -1570,7 +1685,7 @@ class LinearModel(BaseHTMLReprModel):
         
         xs = {
             self.feature_map[f]: self._as_tuple_(v) for f, v in xs.items()}
-        df_pred = pd.DataFrame(xs)
+        df_pred = pd.DataFrame(xs) if xs else pd.DataFrame(index=[0])
         df_pred[self.target] = self.model.predict(df_pred)
         return df_pred.rename(columns=self.main_term_map)
     
