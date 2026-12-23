@@ -108,6 +108,66 @@ class TestSingleChart:
         assert chart.axes.sharey == 'row'
 
 
+class TestMultivariateChart:
+
+    @pytest.fixture
+    def chart(self) -> Generator[MultivariateChart, None, None]:
+        data = pd.DataFrame({
+            'row': pd.Categorical([1, 0, -1, 1, 0, -1],
+                                  categories=[1, 0, -1], ordered=True),
+            'col': [1, 0, -1, 1, 0, -1],
+            'hue': ['A', 'A', 'A', 'B', 'B', 'B'],
+            'x': [1, 1, 1, 2, 2, 2],
+            'y': [30, 20, 10, 32, 22, 12],
+        })
+        chart = MultivariateChart(
+            data, 'y', 'x', row='row', col='col', hue='hue')
+        yield chart
+        chart.close()
+
+    def test_sparse_facets_keep_plots_at_their_labels(
+            self, chart: MultivariateChart) -> None:
+        chart.plot(Scatter).plot(Scatter, skip_variate=['hue']).label()
+
+        assert chart.row_labels == chart.col_labels == (-1, 0, 1)
+        for i, j in np.ndindex(3, 3):
+            collections = chart.axes[i, j].collections
+            if i != j:
+                assert not collections
+                continue
+            y = 10 * (i + 1)
+            assert len(collections) == 3
+            np.testing.assert_array_equal(collections[0].get_offsets(), [[1, y]])
+            np.testing.assert_array_equal(collections[1].get_offsets(), [[2, y + 2]])
+            np.testing.assert_array_equal(
+                collections[2].get_offsets(), [[1, y], [2, y + 2]])
+
+    def test_sparse_facets_keep_stripes_and_limits_at_their_axes(
+            self, chart: MultivariateChart) -> None:
+        limits = tuple(SpecLimits(lower=i) for i in range(9))
+        chart.stripes(mean=True, spec_limits=limits)
+
+        for i, j in np.ndindex(3, 3):
+            positions = sorted(
+                line.get_ydata()[0] for line in chart.axes[i, j].lines)
+            assert positions == ([3*i + j, 10*(i + 1) + 1] if i == j else [])
+
+    def test_skip_row_variate_pools_rows_in_each_column(
+            self, chart: MultivariateChart) -> None:
+        chart.plot(Scatter, skip_variate=['row'])
+
+        for j in range(3):
+            collections = chart.axes[0, j].collections
+            assert len(collections) == 2
+            assert not chart.axes[1, j].collections
+            assert not chart.axes[2, j].collections
+            np.testing.assert_array_equal(
+                [collection.get_offsets()[0, 1] for collection in collections],
+                [10*(j + 1), 10*(j + 1) + 2])
+            assert not np.array_equal(
+                collections[0].get_facecolor(), collections[1].get_facecolor())
+
+
 class TestJointChart:
 
     @pytest.fixture

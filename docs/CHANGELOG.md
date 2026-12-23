@@ -16,6 +16,10 @@ __Types of changes__:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Plotlib**: `MultivariateChart` keeps plots and stripes aligned with their row and column labels when some combinations have no observations. Missing combinations remain empty.
+
 ## [2.11.0] - 2026-12-04
 
 ### Added

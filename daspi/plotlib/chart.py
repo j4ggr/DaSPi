@@ -53,6 +53,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Sequence
 from copy import deepcopy
 from functools import wraps
+from itertools import product
 from pathlib import Path
 from typing import Any, Literal, Self, TypeVar
 
@@ -1119,7 +1120,9 @@ class SingleChart(Chart):
         self._current_variate = {k: None for k in self.variate_names}
         self._last_variate = {k: None for k in self.variate_names}
 
-    def update_variate(self, combination: Any) -> None:
+    def update_variate(
+            self, combination: Any, variate_names: Sequence[str] | None = None
+            ) -> None:
         """Update current variate by given combination coming from 
         pandas DataFrame groupby function.
 
@@ -1128,11 +1131,14 @@ class SingleChart(Chart):
         combination : Any
             The combination of variables coming from the DataFrame 
             groupby function.
+        variate_names : Sequence[str], optional
+            Names used for grouping, by default all chart variates.
         """
         if not isinstance(combination, tuple): 
             combination = (combination, )
         self._last_variate = deepcopy(self._current_variate)
-        self._current_variate |= dict(zip(self.variate_names, combination))
+        names = self.variate_names if variate_names is None else variate_names
+        self._current_variate |= dict(zip(names, combination))
 
     def dodge(self) -> None:
         """Converts the feature data to tick positions, taking dodging 
@@ -1208,11 +1214,9 @@ class SingleChart(Chart):
         _skip = skip_variate or []
         variate_names = [v for v in self.variate_names if v not in _skip]
         if variate_names:
-            if len(variate_names) == 1:
-                variate_names = variate_names[0]
             for combo, data in source.groupby(variate_names, observed=True):
                 self._data = data
-                self.update_variate(combo)
+                self.update_variate(combo, variate_names)
                 self.dodge()
                 yield self._data
 
@@ -2352,7 +2356,8 @@ class MultivariateChart(SingleChart):
 
     This class extends the functionality of SingleChart to create 
     visualizations for multiple variables, allowing for comparisons and
-    insights across different dimensions.
+    insights across different dimensions. Missing row/column combinations
+    retain their place in the grid and are left empty.
 
     Parameters
     ----------
@@ -2512,31 +2517,38 @@ class MultivariateChart(SingleChart):
             super()._categorical_feature_axis_()
     
     def _axes_data(self) -> Generator[Series, Self]:
-        """Generate all target data of each axes in one Series there are
-        multiple axes, otherwise yield the entire target column. This
-        function ensures also the current axes of `axes`.
+        """Yield the target data for each facet in row-major grid order.
 
-        This method serves as a generator function that yields grouped 
-        data based on the `row` and `col` attribute if they are set. 
-        If no `row` and no `col` are specified, it yields the entire
-        target column.
+        Group the source by the configured row and/or column variables.
+        If neither is configured, yield the entire target column for
+        the single Axes.
 
-        Yields:
-        -------
-        axes_data : Series
-            Containing all target data for each axes.
+        Yield an empty Series for a row/column combination with no
+        observations so that per-Axes settings, such as specification
+        limits, stay aligned with the grid.
+
+        Set the current Axes before each yield and restore the default
+        when iteration finishes.
+
+        Yields
+        ------
+        Series
+            Target observations for the current Axes.
         """
-        names = [n for n in (self.row, self.col) if n]
-        if names:
-            if len(names) == 1:
-                names = names[0]
-            grouper = self.source.groupby(names, observed=True)
-        else:
-            grouper = [('', self.source)] 
-        for ax, (_, data) in zip(self.axes, grouper):
+        facets = [(name, labels) for name, labels in (
+            (self.row, self.row_labels), (self.col, self.col_labels)) if name]
+        target = self.source[self.target]
+        groups: dict[tuple[Any, ...], Series] = {(): target}
+        if facets:
+            names = [name for name, _ in facets]
+            groups = {
+                key: data for key, data in
+                self.source.groupby(names, observed=True)[self.target]}
+        keys = product(*(labels or (None,) for _, labels in facets))
+        empty = target.iloc[:0]
+        for ax, key in zip(self.axes, keys):
             self._ax = ax
-            axes_data = data[self.target]
-            yield axes_data
+            yield groups.get(key, empty)
         self._ax = self.axes._default
 
     @check_label_order
@@ -2560,8 +2572,9 @@ class MultivariateChart(SingleChart):
             The type of plotter to use.
         skip_variate : list[str], optional
             A list of variate names to skip during the grouping. If 
-            provided, these variates will not be included in the groupby 
-            operation. Default is None
+            the row or column variate is skipped, the pooled data is
+            plotted in the first row or column, respectively.
+            Default is None.
         kw_call : dict[str, Any], optional
             These arguments are passed to the plotter's `call` method 
             when plotting the data. Default is None.
@@ -2585,11 +2598,16 @@ class MultivariateChart(SingleChart):
         if kw_where:
             raise ValueError(
                 'Keyword argument "kw_where" is not allowed in this instance.')
-        ax = None
-        _ax = iter(self.axes)
+        skipped = skip_variate or []
+        row_positions = {label: i for i, label in enumerate(self.row_labels)}
+        col_positions = {label: j for j, label in enumerate(self.col_labels)}
         for data in self.variate_data(skip_variate):
-            if self.row_or_col_changed or ax is None:
-                ax = next(_ax)
+            i = (row_positions[self._current_variate[self.row]]
+                 if self.row and self.row not in skipped else 0)
+            j = (col_positions[self._current_variate[self.col]]
+                 if self.col and self.col not in skipped else 0)
+            ax = self.axes[i, j]
+            self.axes._ax = ax
             plot = plotter(
                 source=data,
                 target=self.target,
@@ -2638,9 +2656,10 @@ class MultivariateChart(SingleChart):
         control_limits : bool, optional
             Whether to plot control limits representing the process 
             spread, by default False.
-        spec_limits : SpecLimits, optional
+        spec_limits : SpecLimits | tuple[SpecLimits, ...], optional
             If provided, specifies the specification limits. Default is
-            UNBOUNDED.
+            UNBOUNDED. A tuple assigns limits in row-major grid order,
+            including positions for empty facets.
         confidence : float, optional
             The confidence level between 0 and 1, by default None.
         strategy : {'eval', 'fit', 'norm', 'data'}, optional
@@ -2691,6 +2710,8 @@ class MultivariateChart(SingleChart):
         """
         _spec_limits = self.specification_limits_iterator(spec_limits)
         for axes_data, axes_limits in zip(self._axes_data(), _spec_limits):
+            if axes_data.empty:
+                continue
             super().stripes(
                 stripes=stripes,
                 target=axes_data,
