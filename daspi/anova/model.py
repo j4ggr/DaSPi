@@ -331,7 +331,7 @@ class LinearModel(BaseHTMLReprModel):
     ----------
     source : pandas DataFrame
         Pandas DataFrame as tabular data in a long format used for the
-        model.
+        model. Only the target, factors, and covariates are used.
     target : str
         Column name of the endogenous variable.
     factors : list[str]
@@ -528,10 +528,8 @@ class LinearModel(BaseHTMLReprModel):
         self.generalized_vif = generalized_vif
         self.excluded = set()
         self._model = None
-        self.data = (source
-            .rename(columns=self.feature_map | self.target_map)
-            [list(self.feature_map.values()) + list(self.target_map.values())]
-            .copy())
+        column_map = self.feature_map | self.target_map
+        self.data = source[list(column_map)].rename(columns=column_map).copy()
         
         if encode_factors:
             self.data[f_main_terms] = self.data[f_main_terms].astype('category')

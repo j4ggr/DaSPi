@@ -175,6 +175,24 @@ class TestLinearModel:
         assert lm.feature_map == {'A': 'x0', 'B': 'x1', 'C': 'x2', 'bad': 'x3'}
         assert lm.excluded == set()
         assert lm._model is None
+
+    def test_unused_columns_do_not_collide_with_internal_names(self) -> None:
+        source = pd.DataFrame({
+            'Factor': ['a', 'b', 'a', 'b', 'a', 'b'],
+            'Covariate': [1, 1, 2, 2, 3, 3],
+            'Target': [3, 6, 5, 8, 7, 10],
+            'x0': [0] * 6,
+            'e0': [0] * 6,
+            'y': [0] * 6})
+
+        model = LinearModel(
+            source, 'Target', factors=['Factor'], covariates=['Covariate'])
+
+        expected = source[['Factor', 'Covariate', 'Target']].rename(
+            columns={'Factor': 'x0', 'Covariate': 'e0', 'Target': 'y'})
+        expected['x0'] = expected['x0'].astype('category')
+        assert_frame_equal(model.data, expected)
+        np.testing.assert_array_equal(model.model.model.endog, source['Target'])
     
     def test_formula(self, lm: LinearModel, lm2: LinearModel) -> None:
         assert '*' not in lm.formula
