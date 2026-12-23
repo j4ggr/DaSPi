@@ -16,9 +16,21 @@ __Types of changes__:
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-23
+
+### Added
+
+- **ANOVA**: `LinearModel.best_subset()` finds the hierarchical model with the lowest corrected AIC (AICc) on common complete cases, subject to a configurable R-squared ceiling. If the search exceeds its model budget or finds no eligible model, it raises without replacing the current fit.
+
+### Changed
+
+- **Statistics and Plotlib**: `Loess` uses adaptive neighborhoods for local polynomial fits without robust residual reweighting. `Lowess` uses local linear fits with iterative Tukey bisquare reweighting and accepts only polynomial order 1. `LoessLine` selects either method with `kind` and exposes the LOWESS reweighting count as `iterations`. Existing fits may produce different results.
+
 ### Fixed
 
 - **Plotlib**: `MultivariateChart` keeps plots and stripes aligned with their row and column labels when some combinations have no observations. Missing combinations remain empty.
+- **ANOVA**: Backward elimination skips the protected intercept when choosing terms to remove. `LinearModel` also avoids collisions between source column names and the internal names used in model formulas.
+- **ANOVA**: Gage studies now select the reference bias with the largest absolute magnitude, use interaction-specific expected mean squares for multifactor gage R&R, and reject incomplete or unbalanced designs. Re-running R&R with different settings restores eligible interactions and refreshes uncertainty estimates.
 
 ## [2.11.0] - 2026-12-04
 
